@@ -106,7 +106,11 @@ fn announcement(app: &mut App, ui: &egui::Ui, news: &ArtistRelease, rect: Rect) 
     let name = paint(ui, name, left, line.bottom(), width, palette.text);
     if let Some(artist) = &news.artist.id {
         let response = ui
-            .interact(avatar.union(line).union(name), id.with("artist"), Sense::click())
+            .interact(
+                avatar.union(line).union(name),
+                id.with("artist"),
+                Sense::click(),
+            )
             .on_hover_cursor(CursorIcon::PointingHand);
         named(&response, news.artist.name.clone());
         if response.clicked() {
@@ -114,10 +118,7 @@ fn announcement(app: &mut App, ui: &egui::Ui, news: &ArtistRelease, rect: Rect) 
         }
     }
 
-    let cover = Rect::from_min_size(
-        pos2(rect.left(), avatar.bottom() + GAP),
-        Vec2::splat(COVER),
-    );
+    let cover = Rect::from_min_size(pos2(rect.left(), avatar.bottom() + GAP), Vec2::splat(COVER));
     let art = pick_image(&album.images, app.art_px(COVER));
     widgets::paint_shadow(ui, &palette, cover, 8.0);
     let loader = Some(app.backend.art());

@@ -8748,7 +8748,10 @@ mod tests {
                 at(&artist.name).center(),
                 format!("Open(Artist({:?}))", artist.id.clone().unwrap()),
             ),
-            (play, "PlayContext { uri: \"spotify:album:news\"".to_string()),
+            (
+                play,
+                "PlayContext { uri: \"spotify:album:news\"".to_string(),
+            ),
         ] {
             app.actions.clear();
             let click = pointer_click(pos, egui::PointerButton::Primary);

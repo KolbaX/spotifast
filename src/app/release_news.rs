@@ -13,7 +13,11 @@ const ASK_AGAIN: Duration = Duration::from_secs(60 * 60);
 impl App {
     fn often_played(&self) -> Vec<ArtistRef> {
         crate::new_releases::often_played(
-            self.home.top_artists.get().map(Vec::as_slice).unwrap_or_default(),
+            self.home
+                .top_artists
+                .get()
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
             self.home
                 .recently_played
                 .get()
