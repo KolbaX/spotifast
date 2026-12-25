@@ -5728,6 +5728,7 @@ mod tests {
     }
 
     /// Where a line of lyrics was drawn, in a frame of full screen lyrics.
+    #[cfg(feature = "milkdrop")]
     fn lyric_at(ctx: &egui::Context, app: &mut App, line: &str) -> egui::Pos2 {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -9966,15 +9967,19 @@ mod tests {
             };
             let mut output = ctx.run_ui(input, |ui| crate::ui::player_bar::show(&mut app, ui));
             output.textures_delta.clear();
-            assert!(
-                !output.shapes.iter().any(|shape| matches!(
-                    &shape.shape,
-                    egui::Shape::Mesh(mesh)
-                        if mesh.texture_id == egui::TextureId::default()
-                            && !mesh.vertices.is_empty()
-                )),
-                "the player bar's spectrum is a plain mesh"
-            );
+            // The spectrum and the waveform are plain meshes as wide as the bar.
+            let wide: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Mesh(mesh) if mesh.texture_id == egui::TextureId::default() => {
+                        Some(mesh.calc_bounds())
+                    }
+                    _ => None,
+                })
+                .filter(|bounds| bounds.width() > 640.0)
+                .collect();
+            assert!(wide.is_empty(), "{wide:?}");
             let mut found = Vec::new();
             for shape in &output.shapes {
                 words(&shape.shape, &mut found);

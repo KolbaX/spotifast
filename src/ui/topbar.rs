@@ -393,7 +393,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let offline_width = if app.network_reachable {
                 0.0
             } else {
-                ICON_BUTTON_SIZE + 4.0
+                // Its own gap, and the bar's spacing before the next control.
+                ICON_BUTTON_SIZE + 4.0 + ITEM_SPACING
             };
             let controls = RIGHT_CONTROLS_WIDTH
                 - if !app.visualizers_available() {
