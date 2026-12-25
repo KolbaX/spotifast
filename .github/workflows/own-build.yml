@@ -1,5 +1,6 @@
 # This fork's own Windows build: tests what the fork adds, then builds the
-# program. Unsigned, and never published as a release.
+# program. Unsigned, and never published as a release. Each job leaves its
+# log, and the program, on a branch of its own: own-build-test, own-build-exe.
 name: Own Windows build
 
 on:
@@ -8,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: own-build-${{ github.ref }}
@@ -16,6 +17,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   test:
@@ -27,10 +32,26 @@ jobs:
         with:
           cache-on-failure: true
       - name: Formatting
-        continue-on-error: true
-        run: cargo fmt --all --check
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cargo fmt --all
+          git diff > "$RUNNER_TEMP/out/fmt.patch"
       - name: Tests
-        run: cargo test --locked --lib --no-default-features -- app:: soloist:: updates:: settings:: ui::
+        run: |
+          cargo test --locked --lib --no-default-features 2>&1 | tee "$RUNNER_TEMP/out/test.log"
+      - name: Keep the log
+        if: always()
+        env:
+          BRANCH: own-build-test
+          TOKEN: ${{ github.token }}
+        run: &keep |
+          cd "$RUNNER_TEMP/out"
+          echo "$GITHUB_SHA ${{ job.status }}" > result.txt
+          git init -q -b "$BRANCH"
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -q -m "$GITHUB_SHA"
+          git push -q -f "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" "$BRANCH"
 
   build:
     runs-on: windows-latest
@@ -49,18 +70,28 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - run: cargo build --locked --release
+      - name: Build
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\out"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          cmd /c "cargo build --locked --release > $out\build.log 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content "$out\build.log" -Tail 60
+          exit $code
       - name: Starts, and needs no Visual C++ runtime
         shell: pwsh
         run: |
           $exe = "target\release\spotifast.exe"
           $imports = & dumpbin /dependents $exe | Out-String
           if ($imports -match 'MSVCP[0-9_]*\.dll|VCRUNTIME[0-9_]*\.dll') { throw $imports }
-          & $exe --version
+          (& $exe --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          (Get-FileHash $exe -Algorithm SHA256).Hash
-      - uses: actions/upload-artifact@v7
-        with:
-          name: spotifast-smart-shuffle
-          path: target/release/spotifast.exe
-          if-no-files-found: error
+          Copy-Item $exe "$env:RUNNER_TEMP\out\"
+          (Get-FileHash $exe -Algorithm SHA256).Hash | Set-Content "$env:RUNNER_TEMP\out\sha256.txt"
+      - name: Keep the program and the log
+        if: always()
+        env:
+          BRANCH: own-build-exe
+          TOKEN: ${{ github.token }}
+        run: *keep
