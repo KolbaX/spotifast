@@ -888,10 +888,11 @@ fn options_menu(app: &mut App, ui: &mut Ui, unit: f32) {
         }
     }
     let mut milkdrop = app.settings.milkdrop_open;
-    if ui
-        .checkbox(&mut milkdrop, "MilkDrop")
-        .on_hover_text(super::keys::MILKDROP_SHORTCUT)
-        .clicked()
+    if app.visualizers_available()
+        && ui
+            .checkbox(&mut milkdrop, "MilkDrop")
+            .on_hover_text(super::keys::MILKDROP_SHORTCUT)
+            .clicked()
     {
         app.actions.push(Action::ToggleWinampMilkdrop);
     }
@@ -1068,6 +1069,9 @@ fn clutter_bar(app: &mut App, view: &mut View, now: Option<&NowPlaying>) {
         let next = if scale >= MAX_SCALE { 1 } else { scale + 1 };
         app.actions.push(Action::SetSkinScale(next as u8));
     }
+    if !app.visualizers_available() {
+        return;
+    }
     // V opened Winamp's visualisation menu; this one has the display's
     // three looks and MilkDrop.
     let vis = view
@@ -1110,6 +1114,9 @@ fn clutter_bar(app: &mut App, view: &mut View, now: Option<&NowPlaying>) {
 /// Only sound from this computer passes the tap; a device across the room
 /// leaves the bars flat. Returns whether anything is still moving.
 fn visualiser(app: &mut App, view: &mut View, now: Option<&NowPlaying>, area: Area) -> bool {
+    if !app.visualizers_available() {
+        return false;
+    }
     if view.interact(area, "visualiser", Sense::click()).clicked() {
         app.actions.push(Action::CycleVisualiser);
     }
@@ -1745,13 +1752,6 @@ fn shuffle_repeat(app: &mut App, view: &mut View, now: Option<&NowPlaying>) {
             RepeatMode::Context
         }));
     }
-}
-
-/// Whether the Windows Media Player skin's visualisation moves right now.
-#[cfg(all(test, feature = "demo"))]
-pub(crate) fn skin_effect_moving(app: &mut App) -> bool {
-    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(216.0, 158.0));
-    wmp::effect_shapes(app, rect, 1.0, Instant::now()).1
 }
 
 #[cfg(test)]

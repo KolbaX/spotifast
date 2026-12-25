@@ -10,7 +10,9 @@ use crate::i18n::gettext;
 use crate::model::{Action, Loadable, Page, RowContext};
 use crate::theme::{self, Icon};
 
-use super::collection::{Table, remember_table_items, songs_and_duration, table, table_items_hit};
+use super::collection::{
+    Table, remember_table_items, shuffle_button, songs_and_duration, table, table_items_hit,
+};
 use super::widgets;
 
 pub fn page(app: &mut App, ui: &mut egui::Ui) {
@@ -125,31 +127,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
                 index: 0,
             });
         }
-        let shuffle = app.playing_context_shuffle();
-        if theme::icon_button(
-            ui,
-            Icon::Shuffle,
-            26.0,
-            if shuffle {
-                palette.accent
-            } else {
-                palette.secondary
-            },
-            if shuffle {
-                palette.accent_hover
-            } else {
-                palette.text
-            },
-            &if shuffle {
-                gettext(locale, "Shuffle off")
-            } else {
-                gettext(locale, "Shuffle")
-            },
-        )
-        .clicked()
-        {
-            app.actions.push(Action::SetShuffle(!shuffle));
-        }
+        shuffle_button(app, ui);
         theme::text(
             ui,
             songs_and_duration(locale, count, duration),

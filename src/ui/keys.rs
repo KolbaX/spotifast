@@ -112,12 +112,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         } else {
             key(Modifiers::COMMAND, Key::M, Action::ToggleWinampWindow);
         }
-        // Winamp's key for starting and stopping the visualisation plug-in.
-        key(
-            Modifiers::COMMAND | Modifiers::SHIFT,
-            Key::K,
-            Action::ToggleWinampMilkdrop,
-        );
         key(
             Modifiers::COMMAND,
             Key::Slash,
@@ -171,7 +165,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             key(
                 Modifiers::NONE,
                 Key::F,
-                if app.milkdrop_framed() {
+                if app.visualizers_available() && app.milkdrop_framed() {
                     Action::MilkdropFullscreen
                 } else {
                     Action::SetLyricsFullscreen(app.lyrics_fullscreen.is_none())
@@ -407,25 +401,6 @@ pub fn shortcuts(locale: Locale) -> Vec<(Cow<'static, str>, Cow<'static, str>)> 
             gettext(locale, "Go to the playing album"),
         ),
         (keys(WINAMP_SHORTCUT), gettext(locale, "Mini player")),
-        (
-            keys(MILKDROP_SHORTCUT),
-            gettext(locale, "MilkDrop, under the mini player"),
-        ),
-        (
-            // Translators: Keep the key name F. Translate "or" and "double-click".
-            gettext(locale, "F  or  double-click"),
-            gettext(locale, "MilkDrop: fill the screen"),
-        ),
-        (keys("→  /  N"), gettext(locale, "MilkDrop: next preset")),
-        (
-            keys("←  /  P"),
-            gettext(locale, "MilkDrop: previous preset"),
-        ),
-        (keys("L"), gettext(locale, "MilkDrop: keep this preset")),
-        (
-            keys("Esc"),
-            gettext(locale, "MilkDrop: leave full screen, or close"),
-        ),
         (
             keys(platform_shortcut("Ctrl+,", "Cmd+,")),
             gettext(locale, "Settings"),
@@ -852,8 +827,8 @@ mod tests {
         );
         assert_eq!(
             press(&mut app, Key::K, shift),
-            format!("{:?}", [Action::ToggleWinampMilkdrop]),
-            "the MilkDrop shortcut is not taken by the palette's"
+            format!("{:?}", [Action::ShowDialog(Dialog::Palette)]),
+            "there is no MilkDrop to open"
         );
         assert_eq!(
             press(&mut app, Key::K, command),

@@ -332,6 +332,52 @@ pub struct Actions<'a> {
     pub plays_shown_rows: bool,
 }
 
+/// The shuffle button in a page's header: off, shuffle, smart shuffle, and
+/// off again, as in the player bar.
+pub(super) fn shuffle_button(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let shuffle = app.playing_context_shuffle();
+    let smart_next = shuffle && app.smart_shuffle_next();
+    let tooltip = if smart_next {
+        std::borrow::Cow::Borrowed("Smart shuffle")
+    } else if shuffle {
+        gettext(locale, "Shuffle off")
+    } else {
+        gettext(locale, "Shuffle")
+    };
+    if theme::icon_button(
+        ui,
+        if app.smart_shuffle_on() {
+            Icon::SmartShuffle
+        } else {
+            Icon::Shuffle
+        },
+        26.0,
+        if shuffle {
+            palette.accent
+        } else {
+            palette.secondary
+        },
+        // Keep shuffle green under the pointer, or turning it on
+        // looks like nothing happened until the pointer leaves.
+        if shuffle {
+            palette.accent_hover
+        } else {
+            palette.text
+        },
+        &tooltip,
+    )
+    .clicked()
+    {
+        app.actions.push(if smart_next {
+            Action::SmartShuffle
+        } else {
+            Action::SetShuffle(!shuffle)
+        });
+    }
+}
+
 /// The big play button and its neighbours; returns the filter text if a
 /// filter field was shown.
 pub fn actions_row(
@@ -415,33 +461,7 @@ pub fn actions_row(
                     });
                 }
             }
-            let shuffle = app.playing_context_shuffle();
-            if theme::icon_button(
-                ui,
-                Icon::Shuffle,
-                26.0,
-                if shuffle {
-                    palette.accent
-                } else {
-                    palette.secondary
-                },
-                // Keep shuffle green under the pointer, or turning it on
-                // looks like nothing happened until the pointer leaves.
-                if shuffle {
-                    palette.accent_hover
-                } else {
-                    palette.text
-                },
-                &if shuffle {
-                    gettext(locale, "Shuffle off")
-                } else {
-                    gettext(locale, "Shuffle")
-                },
-            )
-            .clicked()
-            {
-                app.actions.push(Action::SetShuffle(!shuffle));
-            }
+            shuffle_button(app, ui);
         }
         if let Some((uri, saved)) = &actions.saved {
             // A saved button stays green under the pointer, like shuffle.
@@ -7870,6 +7890,68 @@ mod tests {
             "shuffle must not start playback: {:?}",
             app.actions
         );
+    }
+
+    /// The header's button has the player bar's three settings.
+    #[test]
+    fn collection_shuffle_button_goes_on_to_smart_shuffle_and_off() {
+        let ctx = egui::Context::default();
+        let mut app = test_app();
+        app.settings.soloist_enabled = false;
+        app.local_ready = true;
+        let click = |app: &mut App| {
+            app.actions.clear();
+            let pos = egui::pos2(13.0, 13.0);
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for events in [
+                vec![],
+                vec![egui::Event::PointerMoved(pos), button(true), button(false)],
+            ] {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| shuffle_button(app, ui),
+                );
+                output.textures_delta.clear();
+            }
+            std::mem::take(&mut app.actions)
+        };
+
+        let first = click(&mut app);
+        assert!(
+            matches!(first.as_slice(), [Action::SetShuffle(true)]),
+            "{first:?}"
+        );
+        app.apply(Action::SetShuffle(true), &ctx);
+        assert!(!app.smart_shuffle_on());
+
+        let second = click(&mut app);
+        assert!(
+            matches!(second.as_slice(), [Action::SmartShuffle]),
+            "{second:?}"
+        );
+        app.apply(Action::SmartShuffle, &ctx);
+        assert!(app.smart_shuffle_on());
+
+        let third = click(&mut app);
+        assert!(
+            matches!(third.as_slice(), [Action::SetShuffle(false)]),
+            "{third:?}"
+        );
+        app.apply(Action::SetShuffle(false), &ctx);
+        assert!(!app.playing_context_shuffle());
+
+        // On again is plain shuffle again.
+        app.apply(Action::SetShuffle(true), &ctx);
+        assert!(!app.smart_shuffle_on());
+        app.backend.shutdown();
     }
 
     #[test]

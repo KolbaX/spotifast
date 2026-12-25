@@ -6961,10 +6961,9 @@ mod tests {
     }
 
     /// Beside an artist line shorter than the title, the player bar's empty
-    /// space is the visualizer's control (#979), and the words keep their
-    /// links.
+    /// space does nothing, and the words keep their links.
     #[test]
-    fn a_click_beside_the_playing_artist_changes_the_visualizer() {
+    fn a_click_beside_the_playing_artist_does_nothing() {
         use crate::player::{LocalState, LocalTrack, Playback};
 
         let (ctx, mut app) = accessible_app("player-bar-beside-artist");
@@ -7000,11 +6999,7 @@ mod tests {
             pointer_click(beside, egui::PointerButton::Primary),
             view,
         );
-        assert!(
-            matches!(app.actions.as_slice(), [Action::CyclePlayerBarVis]),
-            "{:?}",
-            app.actions
-        );
+        assert!(app.actions.is_empty(), "{:?}", app.actions);
 
         app.actions.clear();
         view_frame(
@@ -7351,197 +7346,8 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// The player bar's visualizer draws only when chosen and while the
-    /// song plays on this computer, and asks for frames only then.
-    #[cfg(feature = "demo")]
-    #[test]
-    fn the_player_bar_visualizer_moves_only_when_chosen_and_playing() {
-        use crate::settings::PlayerBarVis;
-        let (ctx, mut app) = accessible_app("player-bar-vis");
-        let draw = |app: &mut App| {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280.0, 800.0),
-                    )),
-                    ..Default::default()
-                },
-                |ui| crate::ui::player_bar::show(app, ui),
-            );
-            output.textures_delta.clear();
-            output
-        };
-        // Both draw an untextured mesh; the waveform also strokes its line
-        // in many short runs.
-        let lines = |output: &egui::FullOutput| {
-            output
-                .shapes
-                .iter()
-                .filter(|shape| matches!(&shape.shape, egui::Shape::Path(_)))
-                .count()
-        };
-        let drawn = |output: &egui::FullOutput| {
-            output.shapes.iter().any(|shape| {
-                matches!(&shape.shape, egui::Shape::Mesh(mesh)
-                    if mesh.texture_id == egui::TextureId::default() && !mesh.vertices.is_empty())
-            })
-        };
-        let spectrum = |output: &egui::FullOutput| drawn(output) && lines(output) < 20;
-        let waveform = |output: &egui::FullOutput| drawn(output) && lines(output) >= 20;
-        let wants_frames = |output: &egui::FullOutput| {
-            output
-                .viewport_output
-                .get(&egui::ViewportId::ROOT)
-                .is_some_and(|viewport| {
-                    viewport.repaint_delay < std::time::Duration::from_millis(100)
-                })
-        };
-
-        // #given a song playing here with the spectrum chosen
-        apply_flags(&mut app, None, Some("player-bar-spectrum"));
-        draw(&mut app);
-        let output = draw(&mut app);
-        assert!(spectrum(&output), "the spectrum is drawn");
-        assert!(wants_frames(&output));
-
-        // #when the waveform is chosen
-        app.settings.player_bar_vis = PlayerBarVis::Waveform;
-        let output = draw(&mut app);
-        assert!(waveform(&output), "the waveform is drawn");
-        assert!(!spectrum(&output));
-
-        // #when it is turned off
-        app.settings.player_bar_vis = PlayerBarVis::Off;
-        let output = draw(&mut app);
-        assert!(!drawn(&output));
-        assert!(!wants_frames(&output), "nothing to animate");
-
-        // #when the song is paused
-        app.settings.player_bar_vis = PlayerBarVis::Waveform;
-        app.local.playback = crate::player::Playback::Paused;
-        let output = draw(&mut app);
-        assert!(!waveform(&output), "a paused song is still");
-        app.backend.shutdown();
-    }
-
-    /// A click on the player bar's empty space moves the visualizer to its
-    /// next mode, and a click on a control does not.
-    #[cfg(feature = "demo")]
-    #[test]
-    fn clicking_the_player_bars_empty_space_cycles_the_visualizer() {
-        let (ctx, mut app) = accessible_app("player-bar-cycle");
-        let draw = |app: &mut App, events: Vec<egui::Event>| {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280.0, 800.0),
-                    )),
-                    events,
-                    ..Default::default()
-                },
-                |ui| crate::ui::player_bar::show(app, ui),
-            );
-            output.textures_delta.clear();
-        };
-        draw(&mut app, vec![]);
-        // The margin at the bar's left edge, beside the cover.
-        let empty = egui::pos2(6.0, 796.0);
-        draw(&mut app, pointer_click(empty, egui::PointerButton::Primary));
-        assert!(
-            app.actions
-                .iter()
-                .any(|action| matches!(action, Action::CyclePlayerBarVis))
-        );
-
-        app.actions.clear();
-        app.settings.player_bar_vis_click = false;
-        draw(&mut app, pointer_click(empty, egui::PointerButton::Primary));
-        assert!(
-            !app.actions
-                .iter()
-                .any(|action| matches!(action, Action::CyclePlayerBarVis))
-        );
-        app.settings.player_bar_vis_click = true;
-
-        // The play button, in the middle of the bar, is still the play button.
-        app.actions.clear();
-        let play = egui::pos2(640.0, 800.0 - crate::theme::PLAYER_BAR_HEIGHT / 2.0 - 10.0);
-        draw(&mut app, pointer_click(play, egui::PointerButton::Primary));
-        assert!(
-            !app.actions
-                .iter()
-                .any(|action| matches!(action, Action::CyclePlayerBarVis)),
-            "{:?}",
-            app.actions
-        );
-        app.backend.shutdown();
-    }
-
-    /// The empty space's tooltip belongs to the empty space: once shown, it
-    /// closes when the pointer moves onto a control drawn over the bar.
-    #[cfg(feature = "demo")]
-    #[test]
-    fn the_visualizer_tooltip_stays_off_the_player_bar_controls() {
-        let (ctx, mut app) = accessible_app("player-bar-tooltip");
-        ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
-        let mut time = 0.0;
-        let mut draw = |app: &mut App, pos: egui::Pos2| {
-            time += 1.0;
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280.0, 800.0),
-                    )),
-                    time: Some(time),
-                    events: vec![egui::Event::PointerMoved(pos)],
-                    ..Default::default()
-                },
-                |ui| crate::ui::player_bar::show(app, ui),
-            );
-            output.textures_delta.clear();
-            fn texts(shape: &egui::epaint::Shape, found: &mut Vec<String>) {
-                match shape {
-                    egui::epaint::Shape::Text(text) => found.push(text.galley.job.text.clone()),
-                    egui::epaint::Shape::Vec(shapes) => {
-                        shapes.iter().for_each(|shape| texts(shape, found));
-                    }
-                    _ => {}
-                }
-            }
-            let mut found = Vec::new();
-            output
-                .shapes
-                .iter()
-                .for_each(|clipped| texts(&clipped.shape, &mut found));
-            found
-        };
-        let tip = "Click to change the visualizer";
-
-        // #given the tooltip shown over the empty margin beside the cover
-        let empty = egui::pos2(6.0, 796.0);
-        for _ in 0..3 {
-            draw(&mut app, empty);
-        }
-        assert!(draw(&mut app, empty).iter().any(|text| text == tip));
-
-        // #when the pointer moves onto the play button
-        let play = egui::pos2(640.0, 800.0 - crate::theme::PLAYER_BAR_HEIGHT / 2.0 - 10.0);
-        for _ in 0..3 {
-            draw(&mut app, play);
-        }
-
-        // #then the tooltip is gone
-        let shown = draw(&mut app, play);
-        assert!(!shown.iter().any(|text| text == tip), "{shown:?}");
-        app.backend.shutdown();
-    }
-
-    /// The format sits under the artist, clear of the heart, and only its own
-    /// tooltip shows over it: the one of the visualizer behind it used to
-    /// cover it (#1512).
+    /// The format sits under the artist, clear of the heart, and its own
+    /// tooltip shows over it.
     #[cfg(feature = "demo")]
     #[test]
     fn the_format_sits_under_the_artist_with_its_own_tooltip() {
@@ -7572,13 +7378,13 @@ mod tests {
             found.iter().any(|(text, _)| text.contains(words))
         };
 
-        // #given the visualizer's tooltip shown over the empty space
+        // #given no tooltip over the empty space
         let empty = egui::pos2(6.0, 796.0);
         for _ in 0..3 {
             draw(&mut app, empty);
         }
         let found = draw(&mut app, empty);
-        assert!(shows(&found, tip), "{found:?}");
+        assert!(!shows(&found, tip), "{found:?}");
         let now = app.now_playing().unwrap();
         let line = |words: &str| {
             found
@@ -9024,143 +8830,6 @@ mod tests {
         output.textures_delta.clear();
     }
 
-    /// The rolled-up player keeps the real analyser, its repaint cadence,
-    /// and its local-audio-only behaviour inside the skin's tiny display.
-    #[cfg(feature = "demo")]
-    #[test]
-    fn the_collapsed_winamp_visualizer_draws_and_repaints_only_while_moving() {
-        use crate::settings::VisMode;
-        let (ctx, mut app) = accessible_app("winamp-shade-vis");
-        app.backend.set_offline(true);
-        apply_flags(&mut app, None, Some("winamp-bars,shade"));
-        let mut frame = 0;
-        let mut draw = |app: &mut App| {
-            frame += 1;
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    time: Some(f64::from(frame) / 60.0),
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(550.0, 28.0),
-                    )),
-                    ..Default::default()
-                },
-                |ui| crate::ui::winamp::show(app, ui),
-            );
-            output.textures_delta.clear();
-            output
-        };
-        let display = egui::Rect::from_min_size(egui::pos2(158.0, 10.0), egui::vec2(76.0, 10.0));
-        let pixels = |output: &egui::FullOutput| {
-            output
-                .shapes
-                .iter()
-                .filter_map(|shape| match &shape.shape {
-                    egui::Shape::Rect(rect)
-                        if display.contains_rect(rect.rect) && rect.rect != display =>
-                    {
-                        Some(rect.rect)
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
-        let wants_frames = |output: &egui::FullOutput| {
-            output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
-                < std::time::Duration::from_millis(100)
-        };
-        draw(&mut app);
-        let bars = draw(&mut app);
-        assert!(!pixels(&bars).is_empty(), "local sound draws compact bars");
-        assert!(
-            wants_frames(&bars),
-            "shade mode must keep the animation cadence"
-        );
-        assert!(!app.winamp.analyser.settled());
-
-        // A loading/live item can have no seek duration. That early return
-        // must still report that the visualiser is moving.
-        app.local.track.as_mut().unwrap().duration_ms = 0;
-        assert!(wants_frames(&draw(&mut app)));
-
-        app.settings.vis = VisMode::Scope;
-        let wave = draw(&mut app);
-        assert_ne!(pixels(&wave), pixels(&bars));
-        assert!(wants_frames(&wave));
-        assert!(
-            pixels(&wave)
-                .iter()
-                .any(|rect| rect.top() != pixels(&wave)[0].top())
-        );
-
-        app.local.playback = crate::player::Playback::Paused;
-        draw(&mut app);
-        let paused = draw(&mut app);
-        let flat = pixels(&paused);
-        assert!(!flat.is_empty());
-        assert!(flat.iter().all(|rect| rect.top() == flat[0].top()));
-        assert!(
-            !wants_frames(&paused),
-            "a paused scope needs no animation frames"
-        );
-
-        app.settings.vis = VisMode::Off;
-        draw(&mut app);
-        let off = draw(&mut app);
-        assert!(pixels(&off).is_empty());
-        assert!(!wants_frames(&off));
-
-        // A remote device must not display the old samples left in the tap.
-        app.local = Default::default();
-        assert!(app.now_playing().is_some_and(|now| !now.local));
-        app.settings.vis = VisMode::Bars;
-        app.winamp.analyser.reset();
-        draw(&mut app);
-        let remote = draw(&mut app);
-        assert!(pixels(&remote).is_empty());
-        assert!(!wants_frames(&remote));
-        app.backend.shutdown();
-    }
-
-    #[cfg(feature = "demo")]
-    #[test]
-    fn clicking_the_collapsed_visualizer_cycles_without_unshading_or_seeking() {
-        use crate::settings::VisMode;
-        let (ctx, mut app) = accessible_app("winamp-shade-vis-click");
-        app.backend.set_offline(true);
-        apply_flags(&mut app, None, Some("winamp-bars,shade"));
-        let draw = |app: &mut App, events: Vec<egui::Event>| {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        crate::ui::winamp::initial_size(&app.settings, &app.winamp.skin),
-                    )),
-                    events,
-                    ..Default::default()
-                },
-                |ui| crate::ui::winamp::show(app, ui),
-            );
-            output.textures_delta.clear();
-        };
-        // The hit target scales with the skin, and remains active when off.
-        for scale in 1..=4 {
-            app.settings.skin_scale = Some(scale);
-            for mode in [VisMode::Bars, VisMode::Scope, VisMode::Off] {
-                app.settings.vis = mode;
-                draw(&mut app, Vec::new());
-                draw(&mut app, Vec::new());
-                app.actions.clear();
-                let at = egui::pos2(98.0, 7.0) * f32::from(scale);
-                draw(&mut app, pointer_click(at, egui::PointerButton::Primary));
-                assert!(matches!(app.actions.as_slice(), [Action::CycleVisualiser]));
-                assert!(app.settings.winamp_shaded);
-                assert!(!app.winamp.time_remaining);
-            }
-        }
-        app.backend.shutdown();
-    }
-
     /// A click just past the end of the mini player's volume bar is near
     /// the balance slider, which egui would hand it to, but it leaves the
     /// balance alone; a click on the balance slider's own track still moves
@@ -9670,87 +9339,6 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// The visualizers' frame-rate dial names the rate of the screen showing
-    /// the main window as the screen's with MilkDrop never opened, and
-    /// MilkDrop's until the window's screen has said.
-    #[test]
-    fn the_visualizer_dial_knows_the_screen_without_milkdrop() {
-        let root =
-            std::env::temp_dir().join(format!("spotifast-screen-dial-test-{}", std::process::id()));
-        let dirs = AppDirs {
-            config: root.join("config"),
-            state: root.join("state"),
-            cache: root.join("cache"),
-        };
-        let ctx = egui::Context::default();
-        let waker = crate::backend::Waker::default();
-        waker.attach(&ctx);
-        let mut app = App::new(
-            &waker,
-            dirs,
-            Settings::default(),
-            AppOptions {
-                media_controls: false,
-                restore_sign_in: false,
-                tray: false,
-                autostart: false,
-            },
-        );
-        app.attach(&ctx);
-        populate(&mut app);
-        app.open(Page::Settings);
-
-        // Read labels from the real Settings page.
-        let drawn = |app: &mut App, ctx: &egui::Context| -> Vec<String> {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1280.0, 4000.0),
-                )),
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
-            output.textures_delta.clear();
-            let mut said = Vec::new();
-            fn walk(shape: &egui::epaint::Shape, said: &mut Vec<String>) {
-                match shape {
-                    egui::epaint::Shape::Text(text) => said.push(text.galley.job.text.clone()),
-                    egui::epaint::Shape::Vec(shapes) => {
-                        shapes.iter().for_each(|shape| walk(shape, said))
-                    }
-                    _ => {}
-                }
-            }
-            for clipped in &output.shapes {
-                walk(&clipped.shape, &mut said);
-            }
-            said
-        };
-
-        assert_eq!(app.settings.milkdrop_screen_hz, 0, "MilkDrop never opened");
-        app.screen_hz = 165;
-        app.settings.visualizer_fps = 165;
-        let mut said = Vec::new();
-        for _ in 0..3 {
-            said = drawn(&mut app, &ctx);
-        }
-        assert!(
-            said.iter().any(|text| text == "165 fps, your screen"),
-            "the dial names the window's screen: {said:?}"
-        );
-
-        app.screen_hz = 0;
-        app.settings.milkdrop_screen_hz = 144;
-        app.settings.visualizer_fps = 144;
-        let said = drawn(&mut app, &ctx);
-        assert!(
-            said.iter().any(|text| text == "144 fps, your screen"),
-            "MilkDrop's screen until the window's has said: {said:?}"
-        );
-        app.backend.shutdown();
-        let _ = std::fs::remove_dir_all(root);
-    }
-
     /// Rule: side-panel headers stay on one line at their narrowest width.
     #[test]
     fn the_narrowest_panels_keep_their_headers_on_one_row() {
@@ -10228,13 +9816,24 @@ mod tests {
                 "Local files",
                 "Audio cache",
                 "Equalizer",
-                "MilkDrop",
-                "Player bar visualizer",
             ] {
                 let text = settings_text(&ctx, &mut app, title);
                 assert_eq!(
                     text.iter().filter(|label| *label == title).count() > 1,
                     !enabled,
+                    "{title}: {text:?}"
+                );
+            }
+            for title in [
+                "MilkDrop",
+                "MilkDrop window",
+                "Player bar visualizer",
+                "Click player bar to change visualizer",
+                "Frame rate",
+            ] {
+                let text = settings_text(&ctx, &mut app, title);
+                assert!(
+                    text.iter().filter(|label| *label == title).count() <= 1,
                     "{title}: {text:?}"
                 );
             }
@@ -10287,17 +9886,14 @@ mod tests {
         let (ctx, mut app) = accessible_app("soloist-processing");
         app.settings.soloist_enabled = true;
         app.soloist_audio = true;
-        for title in ["Equalizer", "MilkDrop", "Player bar visualizer"] {
-            let text = settings_text(&ctx, &mut app, title);
-            // Windows can observe the owned process but cannot apply EQ to
-            // its audible output. Keep the visualizers without promising EQ.
-            let supported = title != "Equalizer" || !cfg!(target_os = "windows");
-            assert_eq!(
-                text.iter().filter(|label| *label == title).count() > 1,
-                supported,
-                "{title}: {text:?}"
-            );
-        }
+        // Windows can observe the owned process but cannot apply EQ to its
+        // audible output.
+        let text = settings_text(&ctx, &mut app, "Equalizer");
+        assert_eq!(
+            text.iter().filter(|label| *label == "Equalizer").count() > 1,
+            !cfg!(target_os = "windows"),
+            "{text:?}"
+        );
         let text = settings_text(&ctx, &mut app, "Normalize volume");
         assert!(
             !text
@@ -10315,26 +9911,122 @@ mod tests {
         }
         app.soloist_audio = false;
         assert!(!app.audio_processing_available());
-        assert!(!app.visualizers_available());
         app.backend.shutdown();
     }
 
+    /// Whatever an older settings file holds, no button, menu or shortcut
+    /// names a visualizer, and the player bar draws none.
+    #[test]
+    fn nothing_offers_or_draws_a_visualizer() {
+        use crate::settings::{PlayerBarVis, VisMode};
+        fn words(shape: &egui::epaint::Shape, found: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => found.push(text.galley.job.text.clone()),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| words(shape, found));
+                }
+                _ => {}
+            }
+        }
+        let names_one = |text: &str| {
+            let text = text.to_lowercase();
+            ["milkdrop", "visualis", "visualiz", "spectrum"]
+                .iter()
+                .any(|word| text.contains(word))
+        };
+        for built_in in [true, false] {
+            let (ctx, mut app) = accessible_app("no-visualizers");
+            app.settings.soloist_enabled = !built_in;
+            app.soloist_audio = !built_in;
+            app.settings.player_bar_vis = PlayerBarVis::Spectrum;
+            app.settings.player_bar_vis_click = true;
+            app.settings.vis = VisMode::Bars;
+            app.settings.milkdrop_open = true;
+            app.local.playback = crate::player::Playback::Playing;
+            for page in [Page::Home, Page::Settings] {
+                app.open(page);
+                for dialog in [None, Some(Dialog::Shortcuts)] {
+                    app.dialog = dialog;
+                    accessible_frame(&ctx, &mut app, vec![]);
+                    let tree = accessible_frame(&ctx, &mut app, vec![]);
+                    for (_, node) in &tree.nodes {
+                        for text in [node.label(), node.description()].into_iter().flatten() {
+                            assert!(!names_one(text), "{text}");
+                        }
+                    }
+                }
+            }
+            app.dialog = None;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| crate::ui::player_bar::show(&mut app, ui));
+            output.textures_delta.clear();
+            assert!(
+                !output.shapes.iter().any(|shape| matches!(
+                    &shape.shape,
+                    egui::Shape::Mesh(mesh)
+                        if mesh.texture_id == egui::TextureId::default()
+                            && !mesh.vertices.is_empty()
+                )),
+                "the player bar's spectrum is a plain mesh"
+            );
+            let mut found = Vec::new();
+            for shape in &output.shapes {
+                words(&shape.shape, &mut found);
+            }
+            assert!(!found.iter().any(|text| names_one(text)), "{found:?}");
+            app.backend.shutdown();
+        }
+    }
+
+    /// The mini player's little display stays empty while a song plays, and
+    /// a click on it does nothing.
     #[cfg(feature = "demo")]
     #[test]
-    fn soloist_drives_the_media_player_skin_visualizer() {
-        let (_ctx, mut app) = accessible_app("soloist-skin-visualizer");
+    fn the_mini_player_draws_no_visualizer() {
+        let (ctx, mut app) = accessible_app("mini-player-no-visualizer");
         app.backend.set_offline(true);
-        apply_flags(&mut app, None, Some("soloist-playing,devices"));
-        assert!(app.targets_own_soloist());
-        assert!(!app.now_playing().unwrap().local);
-        app.settings.vis = crate::settings::VisMode::Scope;
-        app.winamp.tap.push(&demo_sound(), 1.0);
-        // Soloist's captured sound reaches the skin like the player bar's.
-        app.soloist_audio = true;
-        assert!(crate::ui::winamp::skin_effect_moving(&mut app));
-        // Without the capture there is nothing to show.
-        app.soloist_audio = false;
-        assert!(!crate::ui::winamp::skin_effect_moving(&mut app));
+        apply_flags(&mut app, None, Some("winamp-bars,shade"));
+        app.settings.skin_scale = Some(2);
+        let display = egui::Rect::from_min_size(egui::pos2(158.0, 10.0), egui::vec2(76.0, 10.0));
+        for events in [
+            vec![],
+            vec![],
+            pointer_click(display.center(), egui::PointerButton::Primary),
+        ] {
+            app.actions.clear();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(550.0, 28.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| crate::ui::winamp::show(&mut app, ui),
+            );
+            output.textures_delta.clear();
+            assert!(
+                !output.shapes.iter().any(|shape| matches!(
+                    &shape.shape,
+                    egui::Shape::Rect(rect) if display.contains_rect(rect.rect)
+                )),
+                "something is drawn in the display"
+            );
+        }
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::CycleVisualiser)),
+            "{:?}",
+            app.actions
+        );
         app.backend.shutdown();
     }
 

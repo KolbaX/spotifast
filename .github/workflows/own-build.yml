@@ -37,7 +37,7 @@ jobs:
           git diff > "$RUNNER_TEMP/out/fmt.patch"
       - name: Tests
         run: |
-          cargo test --locked --lib --no-default-features 2>&1 | tee "$RUNNER_TEMP/out/test.log"
+          cargo test --locked --lib --no-default-features --features demo 2>&1 | tee "$RUNNER_TEMP/out/test.log"
       - name: Keep the log
         if: always()
         env:
@@ -56,25 +56,24 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     env:
-      CMAKE_GENERATOR: Ninja
       # The official release must not replace this build by itself.
       SPOTIFAST_OWN_BUILD: "1"
     steps:
       - uses: actions/checkout@v7
-      - name: GLEW for libprojectM
-        run: vcpkg install glew:x64-windows-static
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+      # Without the default features there is no MilkDrop, and no capture of
+      # Soloist's sound, which on Windows only fed the visualizers.
       - name: Build
         shell: pwsh
         run: |
           $out = "$env:RUNNER_TEMP\out"
           New-Item -ItemType Directory -Force $out | Out-Null
-          cmd /c "cargo build --locked --release > $out\build.log 2>&1"
+          cmd /c "cargo build --locked --release --no-default-features > $out\build.log 2>&1"
           $code = $LASTEXITCODE
           Get-Content "$out\build.log" -Tail 60
           exit $code

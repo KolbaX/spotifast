@@ -129,6 +129,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 fn visualizer(app: &mut App, ui: &egui::Ui, rect: Rect, now: Option<&NowPlaying>) -> bool {
     use crate::settings::PlayerBarVis;
     use crate::vis;
+    if !app.visualizers_available() {
+        return false;
+    }
     let mode = app.settings.player_bar_vis;
     let sounding = app.visualizer_sounding(now);
     let dark = ui.visuals().dark_mode;

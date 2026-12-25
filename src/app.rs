@@ -2558,9 +2558,10 @@ impl App {
         !self.settings.soloist_enabled || (self.soloist_audio && !cfg!(target_os = "windows"))
     }
 
-    /// Windows process capture can observe audio without processing its output.
+    /// This build has no visualizers: nothing draws one, opens one or offers
+    /// a setting for one, whatever an older settings file holds.
     pub fn visualizers_available(&self) -> bool {
-        !self.settings.soloist_enabled || self.soloist_audio
+        false
     }
 
     pub fn visualizer_sounding(&self, now: Option<&NowPlaying>) -> bool {
@@ -6229,6 +6230,7 @@ impl App {
             eq_presets: presets,
             eq_preset: None,
             effect: match self.settings.vis {
+                _ if !self.visualizers_available() => 2,
                 crate::settings::VisMode::Bars => 0,
                 crate::settings::VisMode::Scope => 1,
                 crate::settings::VisMode::Off => 2,
@@ -13972,6 +13974,9 @@ impl App {
         if !shuffle && self.leave_smart_shuffle() {
             return;
         }
+        if shuffle && !self.shuffle_wanted {
+            self.own_list.plain_shuffle();
+        }
         self.shuffle_wanted = shuffle;
         self.shuffle_set_at = Some(Instant::now());
         self.session_dirty = true;
@@ -15771,6 +15776,7 @@ impl App {
                     | Action::ToggleShuffle
                     | Action::CycleRepeat
                     | Action::SetShuffle(_)
+                    | Action::SmartShuffle
                     | Action::SetRepeat(_)
                     | Action::Transfer(_)
                     | Action::ActivateReceiver(_)
@@ -16156,6 +16162,7 @@ impl App {
             }
             Action::ToggleShuffle => self.cycle_shuffle(),
             Action::SetShuffle(shuffle) => self.set_shuffle(shuffle),
+            Action::SmartShuffle => self.start_smart_shuffle(),
             Action::CycleRepeat => {
                 let mode = self.now_playing().map(|now| now.repeat).unwrap_or_default();
                 self.set_repeat(mode.next());
@@ -31513,14 +31520,14 @@ mod tests {
             expires: u64::MAX,
         }));
         app.on_soloist(Update::Audio(true));
-        assert!(app.visualizers_available());
+        assert!(app.soloist_audio);
         assert_eq!(
             app.audio_processing_available(),
             !cfg!(target_os = "windows")
         );
         app.on_soloist(Update::Status(Status::Starting));
         assert!(!app.audio_processing_available());
-        assert!(!app.visualizers_available());
+        assert!(!app.soloist_audio);
         app.settings.soloist_enabled = false;
         app.on_soloist(Update::Audio(true));
         assert!(

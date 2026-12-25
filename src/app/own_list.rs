@@ -42,6 +42,11 @@ impl OwnList {
         self.waiting = None;
     }
 
+    /// Shuffle coming on is the plain one until smart shuffle is chosen.
+    pub(super) fn plain_shuffle(&mut self) {
+        self.smart = false;
+    }
+
     /// A smart shuffle order is playing. Spotify reports it as a list with
     /// shuffle off, which is not the listener having turned shuffle off.
     pub(super) fn woven(&self) -> bool {
@@ -128,13 +133,22 @@ impl App {
         if !on {
             self.own_list.smart = false;
             self.set_shuffle(true);
-        } else if self.smart_shuffle_offered() && !self.own_list.smart && !self.soloist_waiting() {
-            self.own_list.smart = true;
-            self.session_dirty = true;
-            self.weave_around_playing();
+        } else if self.smart_shuffle_next() {
+            self.start_smart_shuffle();
         } else {
             self.set_shuffle(false);
         }
+    }
+
+    /// With shuffle on, the shuffle button goes to smart shuffle next.
+    pub fn smart_shuffle_next(&self) -> bool {
+        self.smart_shuffle_offered() && !self.own_list.smart && !self.soloist_waiting()
+    }
+
+    pub(super) fn start_smart_shuffle(&mut self) {
+        self.own_list.smart = true;
+        self.session_dirty = true;
+        self.weave_around_playing();
     }
 
     /// Shuffle is being turned off. Leaves smart shuffle with it, and goes

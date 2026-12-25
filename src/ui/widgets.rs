@@ -2379,7 +2379,7 @@ pub(crate) fn number_cell(
         };
         theme::paint_icon(ui, icon, cell, 14.0, palette.text);
     } else if look.playing {
-        theme::paint_icon(ui, Icon::AudioLines, cell, 16.0, palette.accent);
+        theme::paint_icon(ui, Icon::Volume2, cell, 16.0, palette.accent);
     } else {
         let color = if look.is_current {
             palette.accent
@@ -2454,7 +2454,7 @@ pub(crate) fn cover_cell(
             theme::paint_icon(ui, icon, cover_rect, 16.0, Color32::WHITE);
         } else if look.playing {
             scrim(110);
-            theme::paint_icon(ui, Icon::AudioLines, cover_rect, 16.0, palette.accent);
+            theme::paint_icon(ui, Icon::Volume2, cover_rect, 16.0, palette.accent);
         }
     }
 }

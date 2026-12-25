@@ -1383,6 +1383,8 @@ pub enum Action {
     ToggleShuffle,
     CycleRepeat,
     SetShuffle(bool),
+    /// Shuffle with songs Spotify suggests woven in.
+    SmartShuffle,
     SetRepeat(crate::player::RepeatMode),
     AddToQueue {
         uri: String,

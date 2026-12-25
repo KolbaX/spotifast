@@ -235,7 +235,7 @@ fn row(
                 },
                 |ui| {
                     if friend.playing {
-                        listening_bars(ui, palette.accent)
+                        listening_mark(ui, palette.accent)
                             .on_hover_text(gettext(app.locale, "Listening now"));
                     } else {
                         let when = when(app.locale, friend.timestamp_ms, now);
@@ -341,25 +341,10 @@ fn line_font() -> egui::FontId {
 }
 const CONTEXT_ICON: f32 = 13.0;
 
-/// Four bars of uneven height while a friend listens. They hold still: a
-/// moving picture would redraw the window every frame for as long as anyone
-/// listens, and the panel stays open for hours.
-fn listening_bars(ui: &mut egui::Ui, color: egui::Color32) -> egui::Response {
-    const LEVELS: [f32; 4] = [0.6, 1.0, 0.45, 0.8];
-    const BAR: f32 = 2.5;
-    const GAP: f32 = 2.0;
-    const HEIGHT: f32 = 13.0;
-    let bars = LEVELS.len() as f32;
-    let size = egui::vec2(bars * BAR + (bars - 1.0) * GAP, HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    for (bar, level) in LEVELS.iter().enumerate() {
-        let x = rect.left() + bar as f32 * (BAR + GAP);
-        let bar_rect = egui::Rect::from_min_max(
-            egui::pos2(x, rect.bottom() - HEIGHT * level),
-            egui::pos2(x + BAR, rect.bottom()),
-        );
-        ui.painter().rect_filled(bar_rect, BAR / 2.0, color);
-    }
+/// A speaker while a friend listens.
+fn listening_mark(ui: &mut egui::Ui, color: egui::Color32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
+    theme::paint_icon(ui, Icon::Volume2, rect, 13.0, color);
     response
 }
 
