@@ -1,0 +1,80 @@
+diff --git a/src/app/release_news.rs b/src/app/release_news.rs
+index fec46e9..69426a9 100644
+--- a/src/app/release_news.rs
++++ b/src/app/release_news.rs
+@@ -13,7 +13,11 @@ const ASK_AGAIN: Duration = Duration::from_secs(60 * 60);
+ impl App {
+     fn often_played(&self) -> Vec<ArtistRef> {
+         crate::new_releases::often_played(
+-            self.home.top_artists.get().map(Vec::as_slice).unwrap_or_default(),
++            self.home
++                .top_artists
++                .get()
++                .map(Vec::as_slice)
++                .unwrap_or_default(),
+             self.home
+                 .recently_played
+                 .get()
+diff --git a/src/demo.rs b/src/demo.rs
+index 490aae1..3e9f12d 100644
+--- a/src/demo.rs
++++ b/src/demo.rs
+@@ -8748,7 +8748,10 @@ mod tests {
+                 at(&artist.name).center(),
+                 format!("Open(Artist({:?}))", artist.id.clone().unwrap()),
+             ),
+-            (play, "PlayContext { uri: \"spotify:album:news\"".to_string()),
++            (
++                play,
++                "PlayContext { uri: \"spotify:album:news\"".to_string(),
++            ),
+         ] {
+             app.actions.clear();
+             let click = pointer_click(pos, egui::PointerButton::Primary);
+diff --git a/src/ui/mod.rs b/src/ui/mod.rs
+index 1fe2b3f..5059db9 100644
+--- a/src/ui/mod.rs
++++ b/src/ui/mod.rs
+@@ -14,12 +14,12 @@ mod line;
+ pub mod login;
+ mod lyrics;
+ pub mod new_releases;
+-mod release_news;
+ pub mod palette;
+ pub mod player_bar;
+ mod prerelease;
+ pub mod queue;
+ pub mod radio;
++mod release_news;
+ pub mod search;
+ pub mod settings;
+ pub mod show;
+diff --git a/src/ui/release_news.rs b/src/ui/release_news.rs
+index bbd3565..2239554 100644
+--- a/src/ui/release_news.rs
++++ b/src/ui/release_news.rs
+@@ -106,7 +106,11 @@ fn announcement(app: &mut App, ui: &egui::Ui, news: &ArtistRelease, rect: Rect)
+     let name = paint(ui, name, left, line.bottom(), width, palette.text);
+     if let Some(artist) = &news.artist.id {
+         let response = ui
+-            .interact(avatar.union(line).union(name), id.with("artist"), Sense::click())
++            .interact(
++                avatar.union(line).union(name),
++                id.with("artist"),
++                Sense::click(),
++            )
+             .on_hover_cursor(CursorIcon::PointingHand);
+         named(&response, news.artist.name.clone());
+         if response.clicked() {
+@@ -114,10 +118,7 @@ fn announcement(app: &mut App, ui: &egui::Ui, news: &ArtistRelease, rect: Rect)
+         }
+     }
+ 
+-    let cover = Rect::from_min_size(
+-        pos2(rect.left(), avatar.bottom() + GAP),
+-        Vec2::splat(COVER),
+-    );
++    let cover = Rect::from_min_size(pos2(rect.left(), avatar.bottom() + GAP), Vec2::splat(COVER));
+     let art = pick_image(&album.images, app.art_px(COVER));
+     widgets::paint_shadow(ui, &palette, cover, 8.0);
+     let loader = Some(app.backend.art());
