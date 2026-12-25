@@ -1,0 +1,39 @@
+    Updating crates.io index
+   Compiling spotifast v0.19.0 (D:\a\spotifast\spotifast)
+warning: method `plain_milkdrop_wanted` is never used
+    --> src\app.rs:6002:8
+     |
+1564 | impl App {
+     | -------- method in this implementation
+...
+6002 |     fn plain_milkdrop_wanted(&self) -> bool {
+     |        ^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `this_program` is never used
+   --> src\milkdrop.rs:430:15
+    |
+430 | pub(crate) fn this_program() -> std::io::Result<std::path::PathBuf> {
+    |               ^^^^^^^^^^^^
+
+warning: constant `BACKDROP_GLOW` is never used
+    --> src\ui\lyrics.rs:1021:7
+     |
+1021 | const BACKDROP_GLOW: f32 = 0.2;
+     |       ^^^^^^^^^^^^^
+
+warning: constant `BACKDROP_DIM` is never used
+    --> src\ui\lyrics.rs:1024:7
+     |
+1024 | const BACKDROP_DIM: std::ops::RangeInclusive<f32> = 0.2..=0.32;
+     |       ^^^^^^^^^^^^
+
+warning: function `backdrop_dim` is never used
+    --> src\ui\lyrics.rs:1027:4
+     |
+1027 | fn backdrop_dim(glow: f32) -> f32 {
+     |    ^^^^^^^^^^^^
+
+warning: `spotifast` (lib) generated 5 warnings
+    Finished `release` profile [optimized] target(s) in 10m 04s
