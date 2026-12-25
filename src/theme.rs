@@ -620,6 +620,7 @@ fastframe_icons::icons! {
         SkipForward => "skip-forward",
         SkipForwardFilled => "skip-forward-filled",
         Smartphone => lucide "smartphone",
+        SmartShuffle => "shuffle-sparkles",
         Sparkles => "sparkles",
         Speaker => "speaker",
         Square => "square",

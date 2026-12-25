@@ -736,6 +736,40 @@ fn duplicates_among(present: &[String], wanted: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Every song of a playlist or album by URI, in its own order.
+pub async fn list_songs(session: &Session, context: &str) -> anyhow::Result<Vec<String>> {
+    if let Some(id) = context.strip_prefix("spotify:playlist:") {
+        return Ok(playlist_uris(session, id).await?.1);
+    }
+    anyhow::ensure!(
+        context.starts_with("spotify:album:"),
+        "{context} is not a playlist or an album"
+    );
+    let album = Album {
+        uri: context.to_string(),
+        ..Default::default()
+    };
+    match album_tracks(session, &[album]).await {
+        Ok(tracks) => Ok(tracks.into_iter().map(|track| track.uri).collect()),
+        Err(Failure::Definitive(error)) => Err(anyhow::anyhow!("{error}")),
+        Err(Failure::Retry(error)) => Err(error),
+    }
+}
+
+/// The songs Spotify would carry `context`, or a song, on with: what its
+/// Autoplay plays after it.
+pub async fn suggestions(session: &Session, context: &str) -> anyhow::Result<Vec<String>> {
+    let request = librespot_protocol::autoplay_context_request::AutoplayContextRequest {
+        context_uri: Some(context.to_string()),
+        ..Default::default()
+    };
+    let answer = session.spclient().get_autoplay_context(&request).await?;
+    Ok(station_songs(&answer)
+        .iter()
+        .map(SpotifyUri::to_uri)
+        .collect())
+}
+
 /// The list's revision and every row's URI, read page by page from the
 /// same revision.
 async fn playlist_uris(session: &Session, id: &str) -> anyhow::Result<(Vec<u8>, Vec<String>)> {

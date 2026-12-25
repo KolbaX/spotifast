@@ -1,0 +1,66 @@
+# This fork's own Windows build: tests what the fork adds, then builds the
+# program. Unsigned, and never published as a release.
+name: Own Windows build
+
+on:
+  push:
+    branches: [smart-shuffle]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: own-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Formatting
+        continue-on-error: true
+        run: cargo fmt --all --check
+      - name: Tests
+        run: cargo test --locked --lib --no-default-features -- app:: soloist:: updates:: settings:: ui::
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      CMAKE_GENERATOR: Ninja
+      # The official release must not replace this build by itself.
+      SPOTIFAST_OWN_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - name: GLEW for libprojectM
+        run: vcpkg install glew:x64-windows-static
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: cargo build --locked --release
+      - name: Starts, and needs no Visual C++ runtime
+        shell: pwsh
+        run: |
+          $exe = "target\release\spotifast.exe"
+          $imports = & dumpbin /dependents $exe | Out-String
+          if ($imports -match 'MSVCP[0-9_]*\.dll|VCRUNTIME[0-9_]*\.dll') { throw $imports }
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          (Get-FileHash $exe -Algorithm SHA256).Hash
+      - uses: actions/upload-artifact@v7
+        with:
+          name: spotifast-smart-shuffle
+          path: target/release/spotifast.exe
+          if-no-files-found: error

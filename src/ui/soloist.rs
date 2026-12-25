@@ -822,9 +822,10 @@ const STATUS: usize = 1;
 const VERSION: usize = 2;
 const QUALITY: usize = 3;
 const NORMALIZE: usize = 4;
-const ACCESS: usize = 5;
-const TURN_OFF: usize = 6;
-const ROWS: usize = 7;
+const AUTOPLAY: usize = 5;
+const ACCESS: usize = 6;
+const TURN_OFF: usize = 7;
+const ROWS: usize = 8;
 
 /// What the Settings section's rows say, for drawing and for searching.
 pub(super) fn rows(app: &App) -> [RowText<'static>; ROWS] {
@@ -863,6 +864,11 @@ pub(super) fn rows(app: &App) -> [RowText<'static>; ROWS] {
                 locale,
                 "Keep songs at a similar loudness. Off plays each one as it was mastered.",
             ),
+        )
+        .when(enabled),
+        RowText::new(
+            gettext(locale, "Autoplay"),
+            gettext(locale, "Keep playing similar songs when your music ends."),
         )
         .when(enabled),
         RowText::new(
@@ -976,6 +982,14 @@ pub(super) fn settings(
             .changed()
         {
             app.soloist_prefs_changed = Some(std::time::Instant::now());
+            app.actions.push(Action::SettingsChanged);
+        }
+    });
+    filtered_row(ui, &palette, needle, section, &rows[AUTOPLAY], |ui| {
+        let name = gettext(locale, "Autoplay");
+        if super::widgets::switch(ui, &palette, &name, &mut app.settings.autoplay).changed() {
+            app.backend
+                .send(crate::backend::Command::SetAutoplay(app.settings.autoplay));
             app.actions.push(Action::SettingsChanged);
         }
     });

@@ -32,6 +32,10 @@ use std::sync::Mutex;
 /// The version this build is.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Set for this fork's own builds. The official release would replace the
+/// fork's changes, so there it installs only when the person asks for it.
+const OWN_BUILD: bool = option_env!("SPOTIFAST_OWN_BUILD").is_some();
+
 /// Where the release files are.
 const DOWNLOADS: &str = "https://github.com/crmne/spotifast/releases/download";
 
@@ -100,7 +104,7 @@ fn cached_updater(
 /// ([`Offer::Automatic`]) or when the person asks. `newest_run` is the
 /// newest version that ran here ([`Settings::newest_run`](crate::settings::Settings::newest_run)).
 pub fn offer(release: &str, automatic: bool, newest_run: Option<&str>) -> Offer {
-    policy::offer(VERSION, release, automatic, Ok(()), newest_run)
+    policy::offer(VERSION, release, automatic && !OWN_BUILD, Ok(()), newest_run)
 }
 
 /// At a start, before anything opens: hands the update an earlier run
@@ -118,6 +122,7 @@ pub fn install_kept(automatic: bool, newest_run: Option<&str>, arguments: Vec<St
         }
     };
     let version = prepared.version().to_owned();
+    let automatic = automatic && !OWN_BUILD;
     if !policy::installs_at_start(VERSION, &version, automatic, newest_run, true) {
         log::info!("keeping the downloaded update {version} for when it is asked for");
         return false;

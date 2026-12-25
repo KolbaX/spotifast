@@ -831,12 +831,22 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     let hidden = ui.opacity() == 0.0;
 
     let shuffle_color = if shuffle { palette.accent } else { dim };
+    let smart = shuffle && app.smart_shuffle_on();
+    let shuffle_name = if smart {
+        std::borrow::Cow::Borrowed("Smart shuffle")
+    } else {
+        gettext(app.locale, "Shuffle")
+    };
     let id = transport_id(ui, "shuffle");
     let shuffle_button = theme::icon_button_in_cell(
         ui,
         id,
         slot(widths[0]),
-        Icon::Shuffle,
+        if smart {
+            Icon::SmartShuffle
+        } else {
+            Icon::Shuffle
+        },
         17.0,
         shuffle_color,
         if shuffle {
@@ -845,14 +855,14 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
             palette.text
         },
         hidden,
-        &gettext(app.locale, "Shuffle"),
+        &shuffle_name,
     );
     shuffle_button.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::Role::CheckBox,
             ui.is_enabled(),
             shuffle,
-            gettext(app.locale, "Shuffle"),
+            &*shuffle_name,
         )
     });
     if shuffle_button.clicked() {

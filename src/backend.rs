@@ -802,6 +802,18 @@ pub fn autostart() -> fastframe_autostart::Autostart {
 }
 
 pub enum Command {
+    /// What a play this app lists itself still needs: the songs of
+    /// `context_uri`, and for smart shuffle the songs Spotify suggests for
+    /// it, or for `seed`, one of its songs, where it has none.
+    OwnList {
+        serial: u64,
+        context_uri: Option<String>,
+        read_songs: bool,
+        suggest: bool,
+        seed: Option<String>,
+    },
+    /// The Autoplay switch, for Soloist, which needs no restart to follow it.
+    SetAutoplay(bool),
     Soloist {
         enabled: bool,
         key: Option<String>,
@@ -1256,6 +1268,12 @@ pub enum Event {
     /// The header the streaming session read for a library playlist the
     /// Web API listed blank.
     PlaylistHeader(Box<crate::api::models::Playlist>),
+    /// The answer to `Command::OwnList`.
+    OwnList {
+        serial: u64,
+        songs: Option<Vec<String>>,
+        suggestions: Result<Vec<String>, String>,
+    },
     /// The songs of the radio seeded by `seed`, for the request `generation`.
     Radio {
         seed: String,
@@ -2782,6 +2800,14 @@ impl Worker {
                     }
                 }
                 Command::AuthorizePlayback => self.authorize_playback(),
+                Command::OwnList {
+                    serial,
+                    context_uri,
+                    read_songs,
+                    suggest,
+                    seed,
+                } => self.read_own_list(serial, context_uri, read_songs, suggest, seed),
+                Command::SetAutoplay(on) => self.engine_config.autoplay = on,
                 Command::RestartEngine(mut config) => {
                     // Audio settings must not revert a proxy change whose UI
                     // acknowledgement was still in flight when this was clicked.
@@ -5323,6 +5349,41 @@ impl Worker {
         self.start_album_type_lookup();
     }
 
+    /// Answers `Command::OwnList` over the playback session, which with
+    /// Soloist is the separate one Spotify access signs in. Always answers:
+    /// a play is waiting for it.
+    fn read_own_list(
+        &self,
+        serial: u64,
+        context_uri: Option<String>,
+        read_songs: bool,
+        suggest: bool,
+        seed: Option<String>,
+    ) {
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        let engine = self.engine.clone();
+        tokio::spawn(async move {
+            let (songs, suggestions) = match engine {
+                Some(engine) => {
+                    let session = engine.session();
+                    let context = context_uri.as_deref();
+                    tokio::join!(
+                        own_list_songs(session, context.filter(|_| read_songs)),
+                        own_list_suggestions(session, suggest, context, seed.as_deref()),
+                    )
+                }
+                None => (None, Err("the playback session is not signed in".to_string())),
+            };
+            let _ = events.send(Event::OwnList {
+                serial,
+                songs,
+                suggestions,
+            });
+            waker.wake();
+        });
+    }
+
     fn fetch_lyrics(&self, request: LyricsRequest) {
         let http = self.http.client();
         let events = self.events.clone();
@@ -6978,6 +7039,52 @@ fn same_account(username: &str, account: Option<&AccountId>) -> bool {
 /// what the Web API's own requests get. A stalled line otherwise waits on
 /// the operating system, which is far longer than a page should spin.
 const SESSION_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a play waits for each thing its own list needs.
+const OWN_LIST_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// Every song of `context`, or `None` when it cannot be read in time.
+async fn own_list_songs(
+    session: &librespot_core::Session,
+    context: Option<&str>,
+) -> Option<Vec<String>> {
+    let context = context?;
+    match tokio::time::timeout(OWN_LIST_TIMEOUT, session_reads::list_songs(session, context)).await
+    {
+        Ok(Ok(songs)) => Some(songs),
+        Ok(Err(error)) => {
+            log::warn!("songs of {context} unavailable: {error:#}");
+            None
+        }
+        Err(_) => {
+            log::warn!("songs of {context} took too long to read");
+            None
+        }
+    }
+}
+
+/// What Spotify suggests for the context, or else for one of its songs:
+/// Liked Songs has no suggestions of its own, but a song always does.
+async fn own_list_suggestions(
+    session: &librespot_core::Session,
+    suggest: bool,
+    context: Option<&str>,
+    seed: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let mut problem = "Spotify has no suggestions".to_string();
+    if !suggest {
+        return Err(problem);
+    }
+    for source in [context, seed].into_iter().flatten() {
+        let read = session_reads::suggestions(session, source);
+        match tokio::time::timeout(OWN_LIST_TIMEOUT, read).await {
+            Ok(Ok(songs)) if !songs.is_empty() => return Ok(songs),
+            Ok(Ok(_)) => log::info!("no suggestions for {source}"),
+            Ok(Err(error)) => problem = format!("{error:#}"),
+            Err(_) => problem = "Spotify took too long to answer".to_string(),
+        }
+    }
+    Err(problem)
+}
 
 /// Whether the playlist library is read from the playback session's
 /// rootlist: when the shared app, which lists it with every field, cannot
