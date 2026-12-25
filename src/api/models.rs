@@ -294,6 +294,7 @@ impl Album {
             .unwrap_or("album")
         {
             "single" => gettext(locale, "Single"),
+            "ep" => std::borrow::Cow::Borrowed("EP"),
             "compilation" => gettext(locale, "Compilation"),
             "appears_on" => gettext(locale, "Appears On"),
             _ => gettext(locale, "Album"),

@@ -3330,6 +3330,11 @@ msgstr "Creati per te"
 msgid "Your top mixes"
 msgstr "I tuoi mix più ascoltati"
 
+#. Translators: Stands on a line of its own above an artist's name.
+#: src/ui/release_news.rs
+msgid "New release from"
+msgstr "Nuova uscita di"
+
 #: src/ui/home.rs:400 src/ui/new_releases.rs:25
 msgid "New releases"
 msgstr "Nuove uscite"

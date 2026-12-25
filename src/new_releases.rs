@@ -8,12 +8,14 @@
 //! read: the mutation that marks its items as seen is never sent, so reading
 //! here leaves the bell in Spotify's apps as it was.
 
+use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use librespot_core::Session;
 
 use crate::api::ApiError;
-use crate::api::models::{Album, ArtistRef, Image};
+use crate::api::models::{Album, Artist, ArtistRef, Image, PlayHistory};
 use crate::http::Http;
 
 const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
@@ -30,6 +32,82 @@ pub const FALLBACK_ARTISTS: usize = 50;
 /// How long the Web API stand-in's answer is kept: it costs a request for
 /// each followed artist, and releases come out once a day at most.
 const FALLBACK_AGE: Duration = Duration::from_secs(60 * 60);
+
+/// How many of the recently played songs make an artist one played often.
+const OFTEN_PLAYS: usize = 2;
+
+/// The most artists whose releases Home asks about: two requests for all.
+const OFTEN_ARTISTS: usize = 50;
+
+/// For how many days a release is news.
+const NEWS_DAYS: i64 = 30;
+
+/// A release by an artist the listener plays often, for Home to announce.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ArtistRelease {
+    pub artist: ArtistRef,
+    /// The artist's portrait; empty when Spotify has none.
+    pub portrait: Vec<Image>,
+    pub album: Album,
+}
+
+/// The artists played often: the account's top artists, then those of
+/// several recently played songs, the most played first.
+pub fn often_played(top: &[Artist], recent: &[PlayHistory]) -> Vec<ArtistRef> {
+    let mut plays: Vec<(ArtistRef, usize)> = Vec::new();
+    for artist in recent.iter().flat_map(|play| &play.track.artists) {
+        match plays.iter_mut().find(|(known, _)| known.uri == artist.uri) {
+            Some((_, count)) => *count += 1,
+            None => plays.push((artist.clone(), 1)),
+        }
+    }
+    plays.retain(|(_, count)| *count >= OFTEN_PLAYS);
+    plays.sort_by_key(|(_, count)| Reverse(*count));
+    let mut often: Vec<ArtistRef> = top
+        .iter()
+        .map(|artist| ArtistRef {
+            id: Some(artist.id.clone()),
+            name: artist.name.clone(),
+            uri: Some(artist.uri.clone()),
+        })
+        .chain(plays.into_iter().map(|(artist, _)| artist))
+        .collect();
+    let mut seen = HashSet::new();
+    often.retain(|artist| {
+        artist
+            .uri
+            .as_ref()
+            .is_some_and(|uri| uri.starts_with("spotify:artist:") && seen.insert(uri.clone()))
+    });
+    often.truncate(OFTEN_ARTISTS);
+    often
+}
+
+/// What of `found` is news `today`: out already, for no longer than
+/// [`NEWS_DAYS`], newest first, one release for each artist. A release
+/// several of the artists made together is announced once.
+pub fn news(found: Vec<ArtistRelease>, today: jiff::civil::Date) -> Vec<ArtistRelease> {
+    let oldest = today
+        .checked_sub(jiff::Span::new().days(NEWS_DAYS))
+        .unwrap_or(today);
+    let mut news: Vec<(jiff::civil::Date, ArtistRelease)> = found
+        .into_iter()
+        .filter_map(|release| {
+            let date = release.album.release_date.as_deref()?.parse().ok()?;
+            (oldest <= date && date <= today).then_some((date, release))
+        })
+        .collect();
+    news.sort_by_key(|(date, _)| Reverse(*date));
+    let (mut artists, mut albums) = (HashSet::new(), HashSet::new());
+    news.into_iter()
+        .map(|(_, release)| release)
+        .filter(|release| {
+            !artists.contains(&release.artist.uri)
+                && albums.insert(release.album.uri.clone())
+                && artists.insert(release.artist.uri.clone())
+        })
+        .collect()
+}
 
 /// The feed reader, with the Web API stand-in's last answer for one account.
 pub struct NewReleases {
@@ -260,6 +338,74 @@ pub fn merge_artist_releases(pages: Vec<Vec<Album>>) -> Vec<Album> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn artist_ref(id: &str) -> ArtistRef {
+        ArtistRef {
+            id: Some(id.into()),
+            name: id.into(),
+            uri: Some(format!("spotify:artist:{id}")),
+        }
+    }
+
+    /// Top artists come first, then those of at least two recent songs, the
+    /// most played first and nobody twice.
+    #[test]
+    fn often_played_artists_are_the_top_and_the_repeated_ones() {
+        let top = ["a", "b"].map(|id| Artist {
+            id: id.into(),
+            name: id.into(),
+            uri: format!("spotify:artist:{id}"),
+            ..Artist::default()
+        });
+        let recent: Vec<PlayHistory> = ["c", "d", "d", "a", "a", "e", "d", "c"]
+            .map(|id| PlayHistory {
+                track: crate::api::models::Track {
+                    artists: vec![artist_ref(id)],
+                    ..Default::default()
+                },
+                played_at: None,
+                context: None,
+            })
+            .into();
+        let names = |often: Vec<ArtistRef>| -> Vec<String> {
+            often.into_iter().map(|artist| artist.name).collect()
+        };
+        assert_eq!(names(often_played(&top, &recent)), ["a", "b", "d", "c"]);
+        assert!(often_played(&[Artist::default()], &[]).is_empty());
+    }
+
+    /// Only a release of the last month, out by today and dated to the day,
+    /// is news: the newest of each artist, and one made together once.
+    #[test]
+    fn news_is_the_newest_recent_release_of_each_artist() {
+        let release = |artist: &str, album: &str, date: &str| ArtistRelease {
+            artist: artist_ref(artist),
+            portrait: Vec::new(),
+            album: Album {
+                uri: format!("spotify:album:{album}"),
+                name: album.into(),
+                release_date: Some(date.into()),
+                ..Album::default()
+            },
+        };
+        let found = vec![
+            release("a", "older", "2026-12-01"),
+            release("a", "newest", "2026-12-18"),
+            release("b", "tomorrow", "2026-12-26"),
+            release("b", "together", "2026-12-25"),
+            release("c", "together", "2026-12-25"),
+            release("c", "alone", "2026-11-25"),
+            release("d", "old", "2026-11-24"),
+            release("e", "vague", "2026-12"),
+        ];
+        let today = "2026-12-25".parse().unwrap();
+        let names: Vec<String> = news(found, today)
+            .into_iter()
+            .map(|release| format!("{} {}", release.artist.name, release.album.name))
+            .collect();
+        assert_eq!(names, ["b together", "a newest", "c alone"]);
+        assert!(news(vec![ArtistRelease::default()], today).is_empty());
+    }
 
     fn feed_item(uri: &str, name: &str, kind: &str, date: &str) -> serde_json::Value {
         json!({

@@ -537,6 +537,14 @@ for each artist, so it is kept in memory for an hour. A rate limit, exhausted
 quota or expired sign-in stops the remaining artists for that refresh; the
 shelf keeps what it showed before.
 
+Above the shelves Home announces **New release from** an artist you play
+often, followed or not: the newest release of the last 30 days for each of your
+top artists and of the artists of at least two recently played songs, up to
+three side by side. The playback session answers for all of them, 50 at most, in
+two batched metadata reads, one for the discographies and one for the releases'
+dates, at most once an hour while the artists stay the same. Without local
+playback only the shelf's own releases by those artists are announced.
+
 The **New releases** page lists the songs of the releases on the shelf. Over
 the playback session they come from two batched metadata reads, one for the
 releases' track lists and one for the songs; without it, from the Web API's

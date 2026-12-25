@@ -3180,6 +3180,11 @@ msgstr "为你打造"
 msgid "Your top mixes"
 msgstr "你的热门合辑"
 
+#. Translators: Stands on a line of its own above an artist's name.
+#: src/ui/release_news.rs
+msgid "New release from"
+msgstr "新发行"
+
 #: src/ui/home.rs:400 src/ui/new_releases.rs:25
 msgid "New releases"
 msgstr "新发行"

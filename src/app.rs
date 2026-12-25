@@ -4363,6 +4363,7 @@ impl App {
                     // which the Web API stand-in only approximates.
                     if self.home.requested {
                         self.load_new_releases();
+                        self.load_artist_releases();
                     }
                     self.load_hidden_songs();
                     if self.settings.soloist_enabled {
@@ -4720,6 +4721,8 @@ impl App {
             made_for_you_generation: self.home.made_for_you_generation,
             new_releases_generation: self.home.new_releases_generation,
             new_release_tracks_generation: self.home.new_release_tracks_generation,
+            // One more, so an answer still on its way is another account's.
+            artist_releases_generation: self.home.artist_releases_generation + 1,
             ..HomeData::default()
         };
         self.playlist_pages.clear();
@@ -7504,6 +7507,9 @@ impl App {
         {
             home.new_releases = Loadable::Loaded(albums);
         }
+        if home.artist_releases.is_empty() {
+            home.artist_releases = cached.artist_releases;
+        }
         if !home.podcasts_answered && home.podcasts.is_empty() {
             home.podcasts = cached.podcasts;
             let uris: Vec<String> = home
@@ -7513,6 +7519,8 @@ impl App {
                 .collect();
             self.request_episode_access(uris);
         }
+        self.refresh_release_news();
+        self.load_artist_releases();
         if matches!(self.page(), Page::TopSongs) {
             let idx = self.home.top_period.index();
             self.home.top_songs = self.home.top_songs_by_period[idx].clone();
@@ -7568,6 +7576,7 @@ impl App {
             made_for_you_personalized: home.made_for_you_personalized,
             top_mixes: home.top_mixes.get().cloned(),
             new_releases: home.new_releases.get().cloned(),
+            artist_releases: home.artist_releases.clone(),
             discover: Default::default(),
             podcasts: home.podcasts.clone(),
         };
@@ -10093,6 +10102,8 @@ impl App {
                     self.home.refresh_failed |= !changed;
                     self.home.recently_played.refresh(items);
                     self.home_answered(changed);
+                    self.refresh_release_news();
+                    self.load_artist_releases();
                 }
                 RecentsFor::Panel => {
                     if generation != self.recents_generation {
@@ -10239,6 +10250,8 @@ impl App {
                 self.home.refresh_failed |= !changed;
                 self.home.top_artists.refresh(result);
                 self.home_answered(changed);
+                self.refresh_release_news();
+                self.load_artist_releases();
             }
             ApiResponse::Recommendations { generation, result } => {
                 if generation != self.home.generation {
@@ -10282,9 +10295,13 @@ impl App {
                     self.home.new_releases_loading = false;
                     self.home_answered(changed);
                 }
+                self.refresh_release_news();
                 if *self.page() == Page::NewReleases {
                     self.load_new_release_page(false);
                 }
+            }
+            ApiResponse::ArtistReleases { generation, result } => {
+                self.receive_artist_releases(generation, result);
             }
             ApiResponse::NewReleaseTracks { generation, result } => {
                 if generation != self.home.new_release_tracks_generation {
@@ -19598,6 +19615,7 @@ fn cover_error(locale: Locale, error: &crate::api::client::ApiError) -> String {
 
 mod own_list;
 mod radio;
+mod release_news;
 
 /// A list read before the playback session is up may come from a personal
 /// app, which cannot see Spotify's own playlists. The ones shown keep their
@@ -47502,6 +47520,92 @@ mod tests {
             name: id.into(),
             ..Default::default()
         }
+    }
+
+    /// Home announces what an often played artist released, asked for once
+    /// both lists that name such artists are here. A failed answer keeps the
+    /// news and may be asked again; an answer already here is not.
+    #[test]
+    fn releases_of_often_played_artists_become_news() {
+        use crate::new_releases::ArtistRelease;
+        let mut app = connected_listener();
+        app.load_home(false);
+        app.local_ready = true;
+        let generation = app.home.generation;
+        let artist = |id: &str| Artist {
+            id: id.into(),
+            name: id.into(),
+            uri: format!("spotify:artist:{id}"),
+            ..Artist::default()
+        };
+        app.handle_api(ApiResponse::TopArtists {
+            generation,
+            result: Ok(vec![artist("a"), artist("b")]),
+        });
+        assert!(!app.home.artist_releases_loading, "the recents are missing");
+        app.handle_api(ApiResponse::RecentlyPlayed {
+            who: RecentsFor::Home,
+            generation,
+            limit: HOME_RECENTS,
+            result: Ok(crate::api::models::CursorPage::default()),
+        });
+        assert!(app.home.artist_releases_loading);
+
+        let mut album = release("new");
+        album.release_date = Some(jiff::ZonedDateTime::now().date().to_string());
+        let found = ArtistRelease {
+            artist: ArtistRef {
+                id: Some("a".into()),
+                name: "a".into(),
+                uri: Some("spotify:artist:a".into()),
+            },
+            portrait: Vec::new(),
+            album,
+        };
+        let asked = app.home.artist_releases_generation;
+        app.handle_api(ApiResponse::ArtistReleases {
+            generation: asked - 1,
+            result: Ok(vec![found.clone()]),
+        });
+        assert!(app.home.release_news.is_empty(), "an answer to nothing");
+        app.handle_api(ApiResponse::ArtistReleases {
+            generation: asked,
+            result: Ok(vec![found.clone()]),
+        });
+        assert_eq!(app.home.release_news, [found.clone()]);
+        app.load_artist_releases();
+        assert!(!app.home.artist_releases_loading, "known for an hour");
+
+        app.home.artist_releases_asked = None;
+        app.load_artist_releases();
+        app.handle_api(ApiResponse::ArtistReleases {
+            generation: asked + 1,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert_eq!(app.home.release_news, [found.clone()]);
+        assert!(app.home.artist_releases_asked.is_none());
+
+        // The feed of followed artists counts too, with the portrait known.
+        let mut album = release("feed");
+        album.release_date = found.album.release_date.clone();
+        album.artists = vec![ArtistRef {
+            id: Some("b".into()),
+            name: "b".into(),
+            uri: Some("spotify:artist:b".into()),
+        }];
+        app.handle_api(ApiResponse::NewReleases {
+            generation: app.home.new_releases_generation,
+            result: Ok(vec![album, release("undated")]),
+        });
+        let names: Vec<_> = app
+            .home
+            .release_news
+            .iter()
+            .map(|news| news.album.name.as_str())
+            .collect();
+        assert_eq!(names, ["new", "feed"]);
+        app.reset_data();
+        assert!(app.home.release_news.is_empty());
     }
 
     /// #907: New releases joins the Home refresh, keeps its cards when a

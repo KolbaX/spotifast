@@ -233,6 +233,11 @@ pub enum ApiRequest {
     NewReleases {
         generation: u64,
     },
+    /// The latest releases of these artists, followed or not.
+    ArtistReleases {
+        artists: Vec<ArtistRef>,
+        generation: u64,
+    },
     /// Every song of these releases, for the New releases page.
     NewReleaseTracks {
         albums: Vec<Album>,
@@ -478,6 +483,7 @@ impl ApiRequest {
                 | Self::Recommendations { .. }
                 | Self::MadeForYou { .. }
                 | Self::NewReleases { .. }
+                | Self::ArtistReleases { .. }
                 | Self::NewReleaseTracks { .. }
                 | Self::HiddenSongs { .. }
                 | Self::MyPlaylists { .. }
@@ -530,6 +536,10 @@ pub enum ApiResponse {
     NewReleases {
         generation: u64,
         result: ApiResult<Vec<Album>>,
+    },
+    ArtistReleases {
+        generation: u64,
+        result: ApiResult<Vec<crate::new_releases::ArtistRelease>>,
     },
     NewReleaseTracks {
         generation: u64,
@@ -5766,7 +5776,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         ApiRequest::MadeForYou { .. } | ApiRequest::SearchPlaylists { .. } => {
             Operation::PlaylistSearch
         }
-        ApiRequest::NewReleases { .. } => Operation::UserData,
+        ApiRequest::NewReleases { .. } | ApiRequest::ArtistReleases { .. } => Operation::UserData,
         ApiRequest::NewReleaseTracks { .. } => Operation::Catalog,
         ApiRequest::HiddenSongs { .. } | ApiRequest::SetHiddenInPlaylist { .. } => {
             Operation::UserData
@@ -5977,6 +5987,27 @@ async fn followed_artist_releases(api: &ApiGateway) -> ApiResult<Vec<Album>> {
         Some(error) if pages.is_empty() => Err(error),
         _ => Ok(crate::new_releases::merge_artist_releases(pages)),
     }
+}
+
+/// What `artists` released last, over the playback session: the Web API
+/// would take a request for each of them.
+async fn read_artist_releases(
+    engine: Option<&Engine>,
+    background_session: &tokio::sync::Semaphore,
+    artists: &[ArtistRef],
+) -> ApiResult<Vec<crate::new_releases::ArtistRelease>> {
+    let Some(engine) = engine else {
+        return Err(ApiError::Network(
+            "New releases need playback on this computer.".into(),
+        ));
+    };
+    let _permit = background_session.acquire().await.ok();
+    session_reads::latest_releases(engine.session(), artists)
+        .await
+        .map_err(|failure| match failure {
+            session_reads::Failure::Definitive(error) => error,
+            session_reads::Failure::Retry(error) => ApiError::Network(error.to_string()),
+        })
 }
 
 /// The songs of the releases on the New releases page, over the playback
@@ -6192,6 +6223,17 @@ async fn handle(
                 result => result,
             };
         return (ApiResponse::NewReleases { generation, result }, expired);
+    }
+    if let ApiRequest::ArtistReleases {
+        artists,
+        generation,
+    } = request
+    {
+        let result = read_artist_releases(session_engine, background_session, &artists).await;
+        return (
+            ApiResponse::ArtistReleases { generation, result },
+            Vec::new(),
+        );
     }
     if let ApiRequest::NewReleaseTracks { albums, generation } = request {
         let mut expired = Vec::new();
@@ -6446,6 +6488,7 @@ async fn handle(
         },
         ApiRequest::MadeForYou { .. }
         | ApiRequest::NewReleases { .. }
+        | ApiRequest::ArtistReleases { .. }
         | ApiRequest::NewReleaseTracks { .. }
         | ApiRequest::HiddenSongs { .. }
         | ApiRequest::PlaylistHolds { .. }

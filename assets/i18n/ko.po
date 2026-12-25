@@ -3261,6 +3261,11 @@ msgstr "나를 위한 추천"
 msgid "Your top mixes"
 msgstr "내 인기 믹스"
 
+#. Translators: Stands on a line of its own above an artist's name.
+#: src/ui/release_news.rs
+msgid "New release from"
+msgstr "새로운 발매"
+
 #: src/ui/home.rs:400 src/ui/new_releases.rs:25
 msgid "New releases"
 msgstr "최신 발매"

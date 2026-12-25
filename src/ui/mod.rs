@@ -14,6 +14,7 @@ mod line;
 pub mod login;
 mod lyrics;
 pub mod new_releases;
+mod release_news;
 pub mod palette;
 pub mod player_bar;
 mod prerelease;

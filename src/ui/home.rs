@@ -45,6 +45,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(12.0);
     quick_access(app, ui);
     ui.add_space(16.0);
+    super::release_news::show(app, ui);
 
     if app.settings.home.made_for_you.visible {
         made_for_you(app, ui);

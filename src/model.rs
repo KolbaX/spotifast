@@ -822,6 +822,14 @@ pub struct HomeData {
     pub new_releases_generation: u64,
     /// One outstanding New releases answer counts toward the Home refresh.
     pub new_releases_loading: bool,
+    /// The last releases of the artists played often, followed or not.
+    pub artist_releases: Vec<crate::new_releases::ArtistRelease>,
+    pub artist_releases_generation: u64,
+    pub artist_releases_loading: bool,
+    /// When Spotify was last asked for them, and about which artists.
+    pub artist_releases_asked: Option<(Instant, std::collections::BTreeSet<String>)>,
+    /// What Home announces of those and of `new_releases`, newest first.
+    pub release_news: Vec<crate::new_releases::ArtistRelease>,
     /// The songs of `new_releases`, for the New releases page, and the
     /// releases they were read for.
     pub new_release_tracks: Loadable<Vec<Track>>,
@@ -883,6 +891,7 @@ pub struct HomeSnapshot {
     pub made_for_you_personalized: bool,
     pub top_mixes: Option<Vec<Playlist>>,
     pub new_releases: Option<Vec<Album>>,
+    pub artist_releases: Vec<crate::new_releases::ArtistRelease>,
     /// Legacy search shelves, read for compatibility with older cache files.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub discover: std::collections::BTreeMap<String, Vec<Playlist>>,

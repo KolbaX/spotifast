@@ -27,6 +27,7 @@ use crate::api::models::{
     Album, Artist, ArtistRef, BlendMember, Episode, ExternalIds, Image, Owner, Page, PlayableItem,
     Playlist, PlaylistItem, Show, Track, TrackCount, UserRef,
 };
+use crate::new_releases::ArtistRelease;
 
 const IMAGE_HOST: &str = "https://i.scdn.co/image/";
 
@@ -2355,14 +2356,150 @@ fn album_eps(response: &BatchedExtensionResponse) -> Result<HashMap<String, bool
         .collect())
 }
 
+/// How many albums and how many singles of an artist are looked at for the
+/// newest release.
+const LISTED_RELEASES: usize = 3;
+
+/// The latest albums, EPs and singles of `artists`, in the order given, each
+/// with the artist it was found under. Two metadata batches: one for the
+/// artists' discographies, which name no dates, one for the releases.
+pub async fn latest_releases(
+    session: &Session,
+    artists: &[ArtistRef],
+) -> Result<Vec<ArtistRelease>, Failure> {
+    let uris = artists.iter().filter_map(|artist| artist.uri.as_deref());
+    let request = metadata_request(ExtensionKind::ARTIST_V4, uris);
+    if request.entity_request.is_empty() {
+        return Ok(Vec::new());
+    }
+    let response = session.spclient().get_extended_metadata(request).await?;
+    let listed = listed_releases(&response, artists)?;
+    let uris: BTreeSet<&str> = listed
+        .iter()
+        .flat_map(|(_, _, uris)| uris.iter().map(String::as_str))
+        .collect();
+    if uris.is_empty() {
+        return Ok(Vec::new());
+    }
+    let request = album_request(uris.into_iter());
+    let response = session.spclient().get_extended_metadata(request).await?;
+    dated_releases(&response, &listed)
+}
+
+/// An artist with their portrait and the URIs of releases that may be new.
+type Listed = (ArtistRef, Vec<Image>, Vec<String>);
+
+/// The newest of each artist's albums and singles in an `ARTIST_V4` metadata
+/// answer. Spotify lists them newest first; the last one is taken too, should
+/// a list run the other way. An artist it has no usable entry for is left
+/// out.
+fn listed_releases(
+    response: &BatchedExtensionResponse,
+    artists: &[ArtistRef],
+) -> Result<Vec<Listed>, Failure> {
+    let mut found = HashMap::new();
+    for array in &response.extended_metadata {
+        let provider = array.header.provider_error_status;
+        if !matches!(provider, 0 | 200) {
+            return Err(Failure::Retry(anyhow::anyhow!(
+                "artist metadata provider answered {provider}"
+            )));
+        }
+        if array.extension_kind.enum_value() != Ok(ExtensionKind::ARTIST_V4) {
+            continue;
+        }
+        for data in &array.extension_data {
+            let Some(artist) = data.extension_data.as_ref().and_then(|any| {
+                librespot_protocol::metadata::Artist::parse_from_bytes(&any.value).ok()
+            }) else {
+                continue;
+            };
+            let mut uris = Vec::new();
+            for groups in [&artist.album_group, &artist.single_group] {
+                let last = groups.get(LISTED_RELEASES..).and_then(<[_]>::last);
+                for group in groups.iter().take(LISTED_RELEASES).chain(last) {
+                    // A group holds one release's variants, the current first.
+                    uris.extend(
+                        group
+                            .album
+                            .first()
+                            .and_then(|album| SpotifyId::from_raw(album.gid()).ok())
+                            .map(|id| format!("spotify:album:{}", id.to_base62())),
+                    );
+                }
+            }
+            let portrait = images(&Images::from(artist.portrait_group.get_or_default()));
+            found.insert(data.entity_uri.as_str(), (portrait, uris));
+        }
+    }
+    Ok(artists
+        .iter()
+        .filter_map(|artist| {
+            let (portrait, uris) = found.remove(artist.uri.as_deref()?)?;
+            Some((artist.clone(), portrait, uris))
+        })
+        .collect())
+}
+
+/// The `listed` releases an `ALBUM_V4` metadata answer dates to the day.
+fn dated_releases(
+    response: &BatchedExtensionResponse,
+    listed: &[Listed],
+) -> Result<Vec<ArtistRelease>, Failure> {
+    let albums: HashMap<String, Album> = answered_albums(response)?
+        .into_iter()
+        .filter_map(|(uri, album)| Some((uri, dated_album(&album.ok()?)?)))
+        .collect();
+    let mut releases = Vec::new();
+    for (artist, portrait, uris) in listed {
+        for album in uris.iter().filter_map(|uri| albums.get(uri)) {
+            releases.push(ArtistRelease {
+                artist: artist.clone(),
+                portrait: portrait.clone(),
+                album: album.clone(),
+            });
+        }
+    }
+    Ok(releases)
+}
+
+/// An album with its type and release day, `None` when Spotify knows only
+/// the month or the year.
+fn dated_album(message: &librespot_protocol::metadata::Album) -> Option<Album> {
+    use librespot_protocol::metadata::album::Type;
+    let date = message.date.as_ref()?;
+    let (year, month, day) = (date.year(), date.month(), date.day());
+    if month < 1 || day < 1 {
+        return None;
+    }
+    let kind = match message.type_() {
+        Type::SINGLE => "single",
+        Type::EP => "ep",
+        Type::COMPILATION => "compilation",
+        _ => "album",
+    };
+    Some(Album {
+        album_type: Some(kind.to_owned()),
+        release_date: Some(format!("{year:04}-{month:02}-{day:02}")),
+        ..album(SessionAlbum::try_from(message).ok()?)
+    })
+}
+
 /// One `ALBUM_V4` metadata request for `uris`, in their order.
 fn album_request<'a>(uris: impl Iterator<Item = &'a str>) -> BatchedEntityRequest {
+    metadata_request(ExtensionKind::ALBUM_V4, uris)
+}
+
+fn metadata_request<'a>(
+    kind: ExtensionKind,
+    uris: impl Iterator<Item = &'a str>,
+) -> BatchedEntityRequest {
     let mut request = BatchedEntityRequest::new();
     for uri in uris {
         request.entity_request.push(EntityRequest {
             entity_uri: uri.to_string(),
             query: vec![ExtensionQuery {
-                extension_kind: EnumOrUnknown::new(ExtensionKind::ALBUM_V4),
+                extension_kind: EnumOrUnknown::new(kind),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3809,6 +3946,82 @@ mod tests {
         album.set_gid(vec![0x03; 16]);
         album.set_type(kind);
         album.write_to_bytes().unwrap()
+    }
+
+    /// The newest releases of the asked artists come with their day, type
+    /// and portrait. An artist or a release Spotify refuses, and one without
+    /// a day, costs only itself.
+    #[test]
+    fn the_latest_releases_of_artists_are_found_and_dated() {
+        use librespot_protocol::metadata::album::Type;
+        use librespot_protocol::metadata::{AlbumGroup, Date, Image, ImageGroup};
+        let id = |byte: u8| SpotifyId::from_raw(&[byte; 16]).unwrap().to_base62();
+        let release = |byte: u8, day: i32| {
+            let mut album = librespot_protocol::metadata::Album::new();
+            album.set_gid(vec![byte; 16]);
+            album.set_name(format!("release {byte}"));
+            album.set_type(Type::EP);
+            let mut date = Date::new();
+            date.set_year(2026);
+            date.set_month(12);
+            if day > 0 {
+                date.set_day(day);
+            }
+            album.date = protobuf::MessageField::some(date);
+            album
+        };
+        let mut artist = librespot_protocol::metadata::Artist::new();
+        for byte in 1..=5 {
+            let mut group = AlbumGroup::new();
+            group.album.push(release(byte, 1));
+            artist.single_group.push(group);
+        }
+        let mut portrait = Image::new();
+        portrait.set_file_id(vec![0xab; 20]);
+        let mut portraits = ImageGroup::new();
+        portraits.image.push(portrait);
+        artist.portrait_group = protobuf::MessageField::some(portraits);
+        let mut response = BatchedExtensionResponse::new();
+        response.extended_metadata = vec![
+            answer(ExtensionKind::ARTIST_V4, "spotify:artist:gone", 404, None),
+            answer(
+                ExtensionKind::ARTIST_V4,
+                "spotify:artist:a",
+                200,
+                Some(artist.write_to_bytes().unwrap()),
+            ),
+        ];
+        let artists = ["a", "gone"].map(|name| ArtistRef {
+            id: Some(name.into()),
+            name: name.into(),
+            uri: Some(format!("spotify:artist:{name}")),
+        });
+        let listed = listed_releases(&response, &artists).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed[0].2,
+            [1, 2, 3, 5].map(|byte| format!("spotify:album:{}", id(byte))),
+            "the first three and the last"
+        );
+
+        let entry = |byte: u8, day: i32| {
+            answer(
+                ExtensionKind::ALBUM_V4,
+                &format!("spotify:album:{}", id(byte)),
+                200,
+                Some(release(byte, day).write_to_bytes().unwrap()),
+            )
+        };
+        let mut response = BatchedExtensionResponse::new();
+        response.extended_metadata = vec![entry(1, 9), entry(2, 0)];
+        let releases = dated_releases(&response, &listed).unwrap();
+        assert_eq!(releases.len(), 1);
+        assert_eq!(releases[0].artist, artists[0]);
+        assert!(releases[0].portrait[0].url.ends_with(&"ab".repeat(20)));
+        let album = &releases[0].album;
+        assert_eq!(album.name, "release 1");
+        assert_eq!(album.album_type.as_deref(), Some("ep"));
+        assert_eq!(album.release_date.as_deref(), Some("2026-12-09"));
     }
 
     /// One batched answer types every album it holds: an EP is one, a

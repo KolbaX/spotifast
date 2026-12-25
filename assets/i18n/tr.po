@@ -3320,6 +3320,11 @@ msgstr "Senin İçin Hazırlandı"
 msgid "Your top mixes"
 msgstr "En çok dinlediğin mix'ler"
 
+#. Translators: Stands on a line of its own above an artist's name.
+#: src/ui/release_news.rs
+msgid "New release from"
+msgstr "Yeni çıkan"
+
 #: src/ui/home.rs:400 src/ui/new_releases.rs:25
 msgid "New releases"
 msgstr "Yeni çıkanlar"

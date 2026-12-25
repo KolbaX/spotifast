@@ -3281,6 +3281,11 @@ msgstr "Dibuat untuk Anda"
 msgid "Your top mixes"
 msgstr "Mix teratas Anda"
 
+#. Translators: Stands on a line of its own above an artist's name.
+#: src/ui/release_news.rs
+msgid "New release from"
+msgstr "Rilis baru dari"
+
 #: src/ui/home.rs:400 src/ui/new_releases.rs:25
 msgid "New releases"
 msgstr "Rilis baru"

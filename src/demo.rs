@@ -8705,6 +8705,64 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Home announces a new release above its shelves: the title opens it,
+    /// the artist's name opens the artist, and Play plays it.
+    #[test]
+    fn home_announces_a_new_release_by_an_often_played_artist() {
+        let (ctx, mut app) = accessible_app("home-release-news");
+        let view = crate::ui::home::show;
+        let line = "New release from";
+        view_frame(&ctx, &mut app, vec![], view);
+        let text = view_frame(&ctx, &mut app, vec![], view);
+        assert!(!text.iter().any(|(text, _)| text == line));
+
+        let mut release = album(0);
+        release.id = "news".into();
+        release.uri = "spotify:album:news".into();
+        release.name = "Montagem".into();
+        release.album_type = Some("ep".into());
+        let artist = release.artists[0].clone();
+        app.home.release_news = vec![crate::new_releases::ArtistRelease {
+            artist: artist.clone(),
+            portrait: Vec::new(),
+            album: release.clone(),
+        }];
+        view_frame(&ctx, &mut app, vec![], view);
+        let text = view_frame(&ctx, &mut app, vec![], view);
+        let from = text.iter().position(|(text, _)| text == line).unwrap();
+        let at = |wanted: &str| {
+            text[from..]
+                .iter()
+                .find(|(text, _)| text == wanted)
+                .unwrap_or_else(|| panic!("{wanted} missing"))
+                .1
+        };
+        let shelf = at("New releases").top();
+        let title = at(&release.name);
+        assert!(at(&format!("EP • {}", artist.name)).bottom() <= title.top());
+        assert!(title.bottom() < shelf);
+        let play = title.left_bottom() + egui::vec2(18.0, 14.0 + 18.0);
+        for (pos, action) in [
+            (title.center(), "Open(Album(\"news\"))".to_string()),
+            (
+                at(&artist.name).center(),
+                format!("Open(Artist({:?}))", artist.id.clone().unwrap()),
+            ),
+            (play, "PlayContext { uri: \"spotify:album:news\"".to_string()),
+        ] {
+            app.actions.clear();
+            let click = pointer_click(pos, egui::PointerButton::Primary);
+            view_frame(&ctx, &mut app, click, view);
+            view_frame(&ctx, &mut app, vec![], view);
+            let actions: Vec<String> = app.actions.iter().map(|it| format!("{it:?}")).collect();
+            assert!(
+                actions.iter().any(|it| it.starts_with(&action)),
+                "{action} not among {actions:?}"
+            );
+        }
+        app.backend.shutdown();
+    }
+
     /// #907: the New releases page lists the releases' songs, newest
     /// release first, under a Play button.
     #[test]
