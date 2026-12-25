@@ -70,6 +70,7 @@ struct Waiting {
 
 /// The smart shuffle order being played.
 struct Order {
+    songs: Vec<String>,
     suggested: HashSet<String>,
     /// The playlist or album its other songs come from.
     origin: Option<String>,
@@ -367,14 +368,42 @@ impl App {
             suggested.len(),
             order.len() - suggested.len()
         );
-        let mut list = PlayRequest::tracks(order).starting_at_index(0);
+        let mut list = PlayRequest::tracks(order.clone()).starting_at_index(0);
         list.position_ms = request.position_ms;
         let start = Start::List {
             origin: origin.clone(),
             in_order: true,
         };
         self.start_own(start, list);
-        self.own_list.order = Some(Order { suggested, origin });
+        self.own_list.order = Some(Order {
+            songs: order,
+            suggested,
+            origin,
+        });
+    }
+
+    /// Goes on with the smart shuffle order from `track`, after Soloist was
+    /// started again in the middle of it and forgot it. `false` when no such
+    /// order is playing.
+    pub(super) fn resume_order(&mut self, track: &str, position_ms: u32) -> bool {
+        if self.soloist_waiting() || !self.smart_shuffle_on() {
+            return false;
+        }
+        let Some(order) = self.own_list.order.take() else {
+            return false;
+        };
+        let Some(index) = order.songs.iter().position(|uri| uri == track) else {
+            return false;
+        };
+        let mut list = PlayRequest::tracks(order.songs.clone()).starting_at_index(index as u32);
+        list.position_ms = position_ms;
+        let start = Start::List {
+            origin: order.origin.clone(),
+            in_order: true,
+        };
+        self.start_own(start, list);
+        self.own_list.order = Some(order);
+        true
     }
 
     fn start_own(&mut self, start: Start, request: PlayRequest) {

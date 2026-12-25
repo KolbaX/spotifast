@@ -2,6 +2,7 @@
 //! started, and keeps its files and credentials separate from librespot.
 mod audio;
 pub mod install;
+mod output;
 mod owned;
 #[cfg(target_os = "linux")]
 mod priority;
@@ -158,6 +159,8 @@ pub enum Update {
     Changed {
         queue: bool,
     },
+    /// Another sound output has taken over, and Soloist starts again on it.
+    OutputMoved,
     UpdateReady(String),
     UpdateFailed,
     /// A new build kept crashing, and Soloist went back to the one before.
@@ -476,6 +479,9 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
                 build = previous;
             }
             Outcome::Update(next) => build = next,
+            Outcome::OutputMoved => {
+                log::info!("The default sound output changed; starting Soloist again on it")
+            }
             Outcome::Expired if expired_retries == 0 => {
                 expired_retries += 1;
                 let progress = |received, total| {
@@ -551,6 +557,8 @@ fn early_crash(code: Option<i32>, played: bool, ran: Duration) -> bool {
 enum Outcome {
     Stopped,
     Update(install::Build),
+    /// It plays on an output that is no longer the default one.
+    OutputMoved,
     Expired,
     /// The player exited by itself after its API came up.
     Crashed {
@@ -653,6 +661,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     // Soloist currently requires the key in argv. Never log this command or
     // the child's output: it stays in the private data directory, without the
     // key. See the documented upstream limitation.
+    let mut sound = output::Watch::new(output::current().await);
     // The bond ends the child with Spotifast however Spotifast exits, and
     // is let go only after the child has been reaped below.
     let (mut child, bond) = owned::spawn(command).await.context(Failure::NotReady)?;
@@ -747,6 +756,8 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         changes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut pending_change = false;
         let mut pending_queue = false;
+        let mut looks = tokio::time::interval(output::LOOK);
+        looks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_reconnect = None;
         loop {
             let mut reconnected = false;
@@ -786,6 +797,14 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                     note_limit(&exit);
                     if exit.code() == Some(10) { return Ok(Outcome::Expired); }
                     return Ok(Outcome::Crashed { early: early_crash(exit.code(), played, started.elapsed()) });
+                }
+                _ = looks.tick(), if cfg!(windows) => {
+                    if sound.moved(output::current().await) {
+                        // Before the child goes, while the app still knows
+                        // what it was playing.
+                        notify(Update::OutputMoved);
+                        return Ok(Outcome::OutputMoved);
+                    }
                 }
                 _ = changes.tick(), if pending_change => {
                     changed = Instant::now();

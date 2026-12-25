@@ -237,6 +237,11 @@ songs, up to 1,500 of them, because Soloist would run on from the playlist
 itself into recommended songs. **Settings → Spotify Soloist → Autoplay**
 switches it.
 
+On Windows, Soloist stays on the sound output that was the default when it
+started. When another one takes over, such as Bluetooth headphones that
+connect, Spotifast starts Soloist again on it and carries the song on from its
+place. That takes a few seconds.
+
 **Smart shuffle**, the third setting of the shuffle button, plays the songs in
 a random order this app makes, with a song Spotify suggests after every three.
 It goes to Soloist as a list too, and needs **Spotify access** for the

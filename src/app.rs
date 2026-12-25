@@ -4069,6 +4069,18 @@ impl App {
             }
             Update::Audio(available) => self.soloist_audio = available && self.settings.soloist_enabled && matches!(self.soloist_status, Status::Ready { .. }),
             Update::OutputVolume => self.session_dirty = true,
+            Update::OutputMoved => {
+                if self.targets_own_soloist() && let Some(now) = self.now_playing() {
+                    if now.playing {
+                        self.toast("Moving playback to the new sound output");
+                    } else {
+                        // The next Play starts the paused song from here. One
+                        // still playing is remembered with the status below.
+                        self.save_session();
+                    }
+                }
+                self.on_soloist(Update::Status(Status::Starting));
+            }
             Update::Changed { queue } => {
                 if self.soloist_device_id.is_some() {
                     self.poll_remote_soon();
@@ -13396,6 +13408,9 @@ impl App {
         let Some(track) = self.resume_track.clone() else {
             return false;
         };
+        if self.resume_order(&track, self.resume_position_ms) {
+            return true;
+        }
         let mut request = match self.resume_context.clone() {
             Some(context) => PlayRequest::context(context).starting_at_uri(track),
             None => PlayRequest::tracks(vec![track]),
@@ -32235,6 +32250,106 @@ mod tests {
         assert!(app.smart_shuffle_on(), "the list has no shuffle of its own");
         app.apply(Action::SetShuffle(false), &ctx);
         assert!(!app.shuffle_wanted && !app.smart_shuffle_on());
+        app.backend.shutdown();
+    }
+
+    /// Soloist starts again on headphones that took over: a playing song
+    /// goes on by itself, a paused one waits for Play where it was, and what
+    /// another device plays is left alone.
+    #[test]
+    fn a_new_sound_output_moves_only_what_soloist_was_playing() {
+        use crate::soloist::{Status, Update};
+        for (device, is_playing) in [("own", true), ("own", false), ("phone", true)] {
+            let (_ctx, mut app) = listening_on_soloist("soloist-output-moved");
+            app.selected_device = Some(device.into());
+            app.resume_context = Some("spotify:playlist:pl".into());
+            app.resume_track = Some("spotify:track:a".into());
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(Device {
+                        id: Some(device.into()),
+                        ..Default::default()
+                    }),
+                    is_playing,
+                    progress_ms: Some(42_000),
+                    item: Some(PlayableItem::Track(Track {
+                        id: Some("a".into()),
+                        uri: "spotify:track:a".into(),
+                        duration_ms: 200_000,
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.refresh_frame_now();
+            app.backend.take_transfer_requests();
+            app.on_soloist(Update::OutputMoved);
+            assert!(app.soloist_waiting());
+            app.refresh_frame_now();
+            app.on_soloist(Update::Status(Status::Ready {
+                name: "owned".into(),
+                version: "test".into(),
+                expires: u64::MAX,
+            }));
+            app.bind_soloist_device();
+            let transfers = app.backend.take_transfer_requests();
+            if device == "own" && is_playing {
+                assert!(
+                    matches!(
+                        transfers.as_slice(),
+                        [ApiRequest::Transfer { device_id, play: true }] if device_id == "own"
+                    ),
+                    "{transfers:?}"
+                );
+            } else {
+                assert!(transfers.is_empty(), "{transfers:?}");
+            }
+            if device == "own" {
+                assert_eq!(app.resume_track.as_deref(), Some("spotify:track:a"));
+                assert!(app.resume_position_ms >= 42_000);
+            } else {
+                assert_eq!(app.selected_device.as_deref(), Some("phone"));
+            }
+            app.backend.shutdown();
+        }
+    }
+
+    /// The smart order goes on where it was when Soloist, started again,
+    /// cannot be handed it back.
+    #[test]
+    fn a_smart_shuffle_order_outlives_a_soloist_restart() {
+        let (ctx, mut app) = listening_on_soloist("soloist-smart-restart");
+        let own = ["spotify:track:a", "spotify:track:b", "spotify:track:c"];
+        loaded_playlist(&mut app, "pl", &own);
+        app.apply(Action::ToggleShuffle, &ctx);
+        app.apply(Action::ToggleShuffle, &ctx);
+        app.play_request(PlayRequest::context("spotify:playlist:pl"), false);
+        app.receive_own_list(1, None, Ok(vec!["spotify:track:new".into()]));
+        let first = app.backend.take_remote_play_requests();
+        let order = sent_play(&first[0]).uris.clone();
+        assert_eq!(order[3], "spotify:track:new");
+
+        app.resume_context = Some("spotify:playlist:pl".into());
+        app.resume_track = Some("spotify:track:new".into());
+        app.resume_position_ms = 42_000;
+        app.transferring_to = Some("own".into());
+        app.soloist_handback = true;
+        app.handle_api(ApiResponse::Transferred {
+            device_id: "own".into(),
+            result: Err(crate::api::ApiError::Status {
+                status: 500,
+                message: "Server error.".into(),
+            }),
+        });
+        let sent = app.backend.take_remote_play_requests();
+        assert!(matches!(sent[..], [ApiRequest::Remote { .. }]), "{sent:?}");
+        let again = sent_play(&sent[0]);
+        assert_eq!(again.uris, order, "the same order");
+        assert_eq!(again.offset_position, Some(3));
+        assert!(again.position_ms >= 42_000);
+        assert!(app.smart_shuffle_on());
+        assert!(app.is_suggestion("spotify:track:new"));
         app.backend.shutdown();
     }
 
