@@ -1946,10 +1946,7 @@ impl App {
             shuffle_wanted: session.shuffle_on,
             repeat_wanted: RepeatMode::from_api(&session.repeat),
             shuffle_set_at: None,
-            own_list: own_list::OwnList {
-                smart: session.smart_shuffle,
-                ..Default::default()
-            },
+            own_list: own_list::OwnList::new(session.smart_shuffle),
             unavailable_at: Vec::new(),
             last_unavailable_reconnect: None,
             premium_notice_shown: false,

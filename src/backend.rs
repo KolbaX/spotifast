@@ -5368,10 +5368,19 @@ impl Worker {
                 Some(engine) => {
                     let session = engine.session();
                     let context = context_uri.as_deref();
-                    tokio::join!(
+                    let (songs, mut suggestions) = tokio::join!(
                         own_list_songs(session, context.filter(|_| read_songs)),
                         own_list_suggestions(session, suggest, context, seed.as_deref()),
-                    )
+                    );
+                    // The app names a song to ask about only when it holds
+                    // the list; otherwise one of the songs just read will do.
+                    if suggest
+                        && suggestions.is_err()
+                        && let Some(song) = songs.as_ref().and_then(|songs| songs.first())
+                    {
+                        suggestions = own_list_suggestions(session, true, None, Some(song)).await;
+                    }
+                    (songs, suggestions)
                 }
                 None => (None, Err("the playback session is not signed in".to_string())),
             };

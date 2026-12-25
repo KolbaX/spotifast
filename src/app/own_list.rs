@@ -30,6 +30,14 @@ pub(super) struct OwnList {
 }
 
 impl OwnList {
+    /// Starts with the shuffle button's setting from the last run.
+    pub(super) fn new(smart: bool) -> Self {
+        Self {
+            smart,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn cancel(&mut self) {
         self.waiting = None;
     }
