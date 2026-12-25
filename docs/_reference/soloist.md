@@ -232,6 +232,15 @@ Spotify loads it as a context of its own and continues with similar songs
 when it ends, as local playback does. With Shuffle Play, Spotifast turns
 shuffle on first. With Autoplay off, or a song resumed partway through, the
 play keeps the Spotify playback request, and the song stops at its end.
+A playlist or album played with Autoplay off goes to Soloist as a list of its
+songs, up to 1,500 of them, because Soloist would run on from the playlist
+itself into recommended songs. **Settings → Spotify Soloist → Autoplay**
+switches it.
+
+**Smart shuffle**, the third setting of the shuffle button, plays the songs in
+a random order this app makes, with a song Spotify suggests after every three.
+It goes to Soloist as a list too, and needs **Spotify access** for the
+suggestions. Suggested songs carry a sparkle in the queue.
 
 Lyrics also keep their existing sources. Spotify's own lyrics are tried when
 the separate librespot session is signed in, even while Soloist plays. Soloist

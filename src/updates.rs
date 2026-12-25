@@ -104,7 +104,13 @@ fn cached_updater(
 /// ([`Offer::Automatic`]) or when the person asks. `newest_run` is the
 /// newest version that ran here ([`Settings::newest_run`](crate::settings::Settings::newest_run)).
 pub fn offer(release: &str, automatic: bool, newest_run: Option<&str>) -> Offer {
-    policy::offer(VERSION, release, automatic && !OWN_BUILD, Ok(()), newest_run)
+    policy::offer(
+        VERSION,
+        release,
+        automatic && !OWN_BUILD,
+        Ok(()),
+        newest_run,
+    )
 }
 
 /// At a start, before anything opens: hands the update an earlier run

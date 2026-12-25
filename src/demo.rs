@@ -10224,7 +10224,6 @@ mod tests {
                 "{text:?}"
             );
             for title in [
-                "Autoplay",
                 "Gapless playback",
                 "Local files",
                 "Audio cache",
@@ -10240,6 +10239,7 @@ mod tests {
                 );
             }
             for title in [
+                "Autoplay",
                 "Keep music playing when the window closes",
                 "Start with your computer",
                 "Automatic update checks",

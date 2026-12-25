@@ -5382,7 +5382,10 @@ impl Worker {
                     }
                     (songs, suggestions)
                 }
-                None => (None, Err("the playback session is not signed in".to_string())),
+                None => (
+                    None,
+                    Err("the playback session is not signed in".to_string()),
+                ),
             };
             let _ = events.send(Event::OwnList {
                 serial,
@@ -7057,7 +7060,11 @@ async fn own_list_songs(
     context: Option<&str>,
 ) -> Option<Vec<String>> {
     let context = context?;
-    match tokio::time::timeout(OWN_LIST_TIMEOUT, session_reads::list_songs(session, context)).await
+    match tokio::time::timeout(
+        OWN_LIST_TIMEOUT,
+        session_reads::list_songs(session, context),
+    )
+    .await
     {
         Ok(Ok(songs)) => Some(songs),
         Ok(Err(error)) => {

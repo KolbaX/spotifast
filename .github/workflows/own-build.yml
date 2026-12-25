@@ -12,8 +12,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: own-build-${{ github.ref }}
-  cancel-in-progress: true
+  group: own-build-${{ github.sha }}
 
 env:
   CARGO_TERM_COLOR: never
