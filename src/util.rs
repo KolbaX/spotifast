@@ -461,7 +461,10 @@ mod tests {
         for size in [22, 28, 40, 48, 64, 84, 128, 256] {
             let icon = app_icon_rgba(size);
             assert_eq!(icon.len(), size * size * 4);
-            assert_eq!(pixel(&icon, size, size * 3 / 8, size / 2), [30, 215, 96, 255]);
+            assert_eq!(
+                pixel(&icon, size, size * 3 / 8, size / 2),
+                [30, 215, 96, 255]
+            );
             assert_eq!(pixel(&icon, size, size / 2, size / 2)[3], 0, "{size}");
         }
 
