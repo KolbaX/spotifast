@@ -352,8 +352,7 @@ fn mark_rgba(size: usize, polished: bool) -> Vec<u8> {
                 .iter()
                 .map(|&wave| cover(outside_wave(wave, half, x, y)))
                 .fold(0.0, f32::max);
-            let [r, g, b] =
-                [0, 1, 2].map(|i| (face[i] + (INK[i] - face[i]) * wave).round() as u8);
+            let [r, g, b] = [0, 1, 2].map(|i| (face[i] + (INK[i] - face[i]) * wave).round() as u8);
             art.push([r, g, b, (disc * 255.0).round() as u8]);
         }
     }
