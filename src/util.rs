@@ -237,130 +237,64 @@ pub fn open_spotify_url(uri: &str) -> Option<String> {
     Some(format!("https://open.spotify.com/{kind}/{id}"))
 }
 
-/// The menu-bar shape for macOS: the circle with the waves punched
-/// out. macOS template images use only the alpha channel and paint the
-/// shape themselves, black in a light menu bar and white in a dark one.
+/// The menu-bar shape for macOS: the four bars in black. macOS template
+/// images use only the alpha channel and paint the shape themselves, black in
+/// a light menu bar and white in a dark one.
 pub fn tray_template_rgba(size: usize) -> Vec<u8> {
-    let mut rgba = mark_rgba(size, false);
-    for pixel in rgba.as_chunks_mut::<4>().0 {
-        // The waves are the dark colour; make them holes instead.
-        if pixel[1] < 128 {
-            pixel[3] = 0;
-        }
-        pixel[0] = 0;
-        pixel[1] = 0;
-        pixel[2] = 0;
-    }
-    rgba
+    mark_rgba(size, [0; 3])
 }
 
 /// The mark rasterised to pixels: the window icon, the trays and the logo
 /// drawn in the app (`theme::logo`) all use this one picture.
 pub fn app_icon_rgba(size: usize) -> Vec<u8> {
-    mark_rgba(size, true)
+    mark_rgba(size, [30, 215, 96])
 }
 
-/// One of the three waves: its top row, thickness, half its width and how far
-/// its ends drop, in pixels of the raster it is made for.
-type Wave = (f32, f32, f32, f32);
-
-/// The waves for the sizes Windows shows as they are: in the tray, on the
-/// taskbar, in a title bar. The middle of each wave lies on whole pixels, so it
-/// stays sharp; a picture scaled down to these sizes does not.
-fn waves(size: usize) -> [Wave; 3] {
+/// The four bars of the mark at `size` pixels a side: the left edge of the
+/// first, the width of each, the step to the next, and where each one starts
+/// from the top; it ends as far from the bottom. On whole pixels at the sizes
+/// Windows shows as they are, on the taskbar (20 and 24) and in the tray (16,
+/// or 32 halved), so the bars stay sharp there.
+fn bars(size: usize) -> (f32, f32, f32, [f32; 4]) {
     match size {
-        16 => [
-            (3.0, 2.0, 5.0, 1.7),
-            (7.0, 1.5, 3.9, 1.3),
-            (10.0, 1.5, 2.8, 0.9),
-        ],
-        20 => [
-            (4.0, 2.0, 6.3, 2.1),
-            (8.0, 2.0, 4.9, 1.6),
-            (12.0, 1.8, 3.6, 1.1),
-        ],
-        24 => [
-            (5.0, 3.0, 7.3, 2.4),
-            (10.0, 2.0, 5.9, 1.9),
-            (14.0, 2.4, 4.4, 1.4),
-        ],
-        // On even rows where it can be: the tray halves this one to 16.
+        16 => (1.0, 2.0, 4.0, [5.0, 1.0, 3.0, 6.0]),
+        24 => (1.0, 4.0, 6.0, [7.0, 1.0, 5.0, 8.0]),
+        32 => (2.0, 4.0, 8.0, [10.0, 2.0, 6.0, 12.0]),
         _ => {
-            let scale = size as f32 / 32.0;
-            [
-                (6.0, 4.0, 9.8, 3.4),
-                (14.0, 3.0, 7.8, 2.5),
-                (20.0, 2.7, 5.8, 1.8),
-            ]
-            .map(|(top, thick, half, drop)| {
-                (top * scale, thick * scale, half * scale, drop * scale)
-            })
+            let scale = size as f32 / 20.0;
+            let tops = [6.0, 1.0, 4.0, 7.0].map(|top| top * scale);
+            (scale, 3.0 * scale, 5.0 * scale, tops)
         }
     }
 }
 
-/// How far `(x, y)` lies outside a wave, in pixels; negative inside it.
-/// `middle` is the column the wave is centred on.
-fn outside_wave((top, thick, half, drop): Wave, middle: f32, x: f32, y: f32) -> f32 {
-    let radius = (half * half + drop * drop) / (2.0 * drop);
-    let (dx, dy) = (x - middle, y - (top + thick / 2.0 + radius));
-    let end = (half / radius).asin();
-    let angle = dx.atan2(-dy).clamp(-end, end);
-    (dx - radius * angle.sin()).hypot(dy + radius * angle.cos()) - thick / 2.0
-}
-
-/// The mark at `size` pixels a side: a lit green disc with three waves.
-/// Small sizes have smooth edges, as the icons beside them do. Multiples of 32
-/// from 64 up are pixel art, 32 blocks a side, so that this build is not taken
-/// for Spotify or for the official Spotifast. `packaging/icons` and
-/// `packaging/windows` hold the same picture. Without `polished` the disc is
-/// one flat green, for the shape alone.
-fn mark_rgba(size: usize, polished: bool) -> Vec<u8> {
-    const FACE: [f32; 3] = [30.0, 215.0, 96.0];
-    const LIT: [f32; 3] = [110.0, 245.0, 152.0];
-    const SHADE: [f32; 3] = [18.0, 163.0, 72.0];
-    const INK: [f32; 3] = [10.0, 20.0, 14.0];
-    let blocks = size >= 64 && size.is_multiple_of(32);
-    let grid = if blocks { 32 } else { size };
-    let (waves, half) = (waves(grid), grid as f32 / 2.0);
-    // How much of a pixel a shape covers, from the distance to its edge.
-    let cover = |outside: f32| {
-        let part = (0.5 - outside).clamp(0.0, 1.0);
-        if blocks { part.round() } else { part }
-    };
-    let mut art = Vec::with_capacity(grid * grid);
-    for row in 0..grid {
-        for column in 0..grid {
+/// The mark at `size` pixels a side in one `colour`: four round-ended bars of
+/// an equalizer and nothing behind them, so that this build is not taken for
+/// Spotify or for the official Spotifast. `packaging/icons` and
+/// `packaging/windows` hold the same picture.
+fn mark_rgba(size: usize, colour: [u8; 3]) -> Vec<u8> {
+    let (left, width, step, tops) = bars(size);
+    let (middle, round) = (size as f32 / 2.0, width / 2.0);
+    let [r, g, b] = colour;
+    let mut rgba = Vec::with_capacity(size * size * 4);
+    for row in 0..size {
+        for column in 0..size {
             let (x, y) = (column as f32 + 0.5, row as f32 + 0.5);
-            let (dx, dy) = (x - half, y - half);
-            let outside = dx.hypot(dy) - half;
-            let disc = cover(outside);
-            if disc == 0.0 {
-                art.push([0; 4]);
-                continue;
+            let mut cover = 0.0f32;
+            let mut centre = left + round;
+            for top in tops {
+                // From the line down the middle of the bar, between its caps.
+                let past = ((y - middle).abs() - (middle - top - round)).max(0.0);
+                cover = cover.max(0.5 + round - (x - centre).hypot(past));
+                centre += step;
             }
-            // Lit from above and a little from the left, along the edge only.
-            let slope = (dx * 0.45 + dy * 0.9) / half;
-            let edge = polished && outside > -1.3;
-            let face = if edge && slope < -0.35 {
-                LIT
-            } else if edge && slope > 0.45 {
-                SHADE
-            } else {
-                FACE
-            };
-            let wave = waves
-                .iter()
-                .map(|&wave| cover(outside_wave(wave, half, x, y)))
-                .fold(0.0, f32::max);
-            let [r, g, b] = [0, 1, 2].map(|i| (face[i] + (INK[i] - face[i]) * wave).round() as u8);
-            art.push([r, g, b, (disc * 255.0).round() as u8]);
+            match (cover.clamp(0.0, 1.0) * 255.0).round() as u8 {
+                0 => rgba.extend([0; 4]),
+                alpha => rgba.extend([r, g, b, alpha]),
+            }
         }
     }
-    let block = if blocks { size / grid } else { 1 };
-    (0..size * size)
-        .flat_map(|at| art[at / size / block * grid + at % size / block])
-        .collect()
+    rgba
 }
 
 pub fn greeting(locale: Locale) -> Cow<'static, str> {
@@ -497,53 +431,44 @@ mod tests {
         ]
     }
 
-    /// Large icons are pixel art in whole blocks; small ones have smooth
-    /// edges and waves on whole pixels, the same left and right.
+    /// The icon is four bars, the second the tallest, each on whole pixels at
+    /// the sizes of the taskbar and the tray, with nothing between them.
     #[test]
-    fn the_icon_is_drawn_for_each_size() {
-        for size in [64, 128, 256] {
-            let (large, block) = (app_icon_rgba(size), size / 32);
-            for y in 0..size {
-                for x in 0..size {
-                    let corner = pixel(&large, size, x / block * block, y / block * block);
-                    assert_eq!(pixel(&large, size, x, y), corner, "{size}: {x},{y}");
-                    assert!(matches!(corner[3], 0 | 255));
-                }
-            }
-        }
-        for (size, tops) in [
-            (16, [3, 7, 10]),
-            (20, [4, 8, 12]),
-            (24, [5, 10, 14]),
-            (32, [6, 14, 20]),
+    fn the_icon_is_four_sharp_bars() {
+        for (size, left, width, step, tops) in [
+            (16, 1, 2, 4, [5, 1, 3, 6]),
+            (20, 1, 3, 5, [6, 1, 4, 7]),
+            (24, 1, 4, 6, [7, 1, 5, 8]),
+            (32, 2, 4, 8, [10, 2, 6, 12]),
         ] {
             let icon = app_icon_rgba(size);
-            for top in tops {
-                let above = pixel(&icon, size, size / 2, top - 1);
-                let wave = pixel(&icon, size, size / 2, top);
-                assert!(above[1] > 150, "{size}: above the wave at {top}: {above:?}");
-                assert!(wave[1] < 60, "{size}: the wave at {top}: {wave:?}");
-            }
-            for y in tops[0]..size / 2 + size / 4 {
-                for x in size / 4..size / 2 {
-                    let mirrored = pixel(&icon, size, size - 1 - x, y);
-                    for (left, right) in pixel(&icon, size, x, y).into_iter().zip(mirrored) {
-                        assert!(left.abs_diff(right) <= 1, "{size}: {x},{y}");
-                    }
+            assert_eq!(icon.len(), size * size * 4);
+            for x in 0..size {
+                let bar = x.checked_sub(left).filter(|at| at % step < width);
+                let expected = bar.map_or([0; 4], |_| [30, 215, 96, 255]);
+                assert_eq!(pixel(&icon, size, x, size / 2), expected, "{size}: {x}");
+                for y in 0..size {
+                    let mirrored = pixel(&icon, size, x, size - 1 - y);
+                    assert_eq!(pixel(&icon, size, x, y), mirrored, "{size}: {x},{y}");
                 }
             }
-            assert_eq!(pixel(&icon, size, 0, 0)[3], 0);
+            for (bar, top) in tops.into_iter().enumerate() {
+                let x = left + bar * step + width / 2;
+                assert_eq!(pixel(&icon, size, x, top - 1)[3], 0, "{size}: {bar}");
+                assert!(pixel(&icon, size, x, top)[3] > 190, "{size}: {bar}");
+            }
         }
-        for size in [22, 28, 40, 44, 48, 84] {
+        for size in [22, 28, 40, 48, 64, 84, 128, 256] {
             let icon = app_icon_rgba(size);
             assert_eq!(icon.len(), size * size * 4);
-            assert_eq!(pixel(&icon, size, size / 2, size / 2)[3], 255);
+            assert_eq!(pixel(&icon, size, size * 3 / 8, size / 2), [30, 215, 96, 255]);
+            assert_eq!(pixel(&icon, size, size / 2, size / 2)[3], 0, "{size}");
         }
 
-        // The menu-bar template is the disc with the waves cut out.
+        // The menu-bar template is the same shape in black.
         let template = tray_template_rgba(48);
-        assert_eq!(pixel(&template, 48, 24, 14)[3], 0);
-        assert_eq!(pixel(&template, 48, 24, 7), [0, 0, 0, 255]);
+        assert_eq!(pixel(&template, 48, 18, 24), [0, 0, 0, 255]);
+        assert_eq!(pixel(&template, 48, 24, 24)[3], 0);
     }
 
     #[test]
