@@ -149,8 +149,7 @@ pub async fn artist_songs(
         id: SpotifyId::from_base62(id)?,
     };
     let artist = SessionArtist::get(session, &uri).await?;
-    let popular =
-        artist_top_track_uris(&artist.top_tracks, &session.country()).unwrap_or_default();
+    let popular = artist_top_track_uris(&artist.top_tracks, &session.country()).unwrap_or_default();
     // Spotify lists each kind newest first. A group holds one release's
     // variants, the current first.
     let releases: Vec<String> = [&artist.albums, &artist.singles]

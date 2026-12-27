@@ -172,14 +172,9 @@ impl App {
         let Some(origin) = order.origin else {
             return false;
         };
-        let Some(now) = self
-            .now_playing()
-            .filter(|now| {
-                now.playing
-                    && order.songs.contains(&now.uri)
-                    && !order.suggested.contains(&now.uri)
-            })
-        else {
+        let Some(now) = self.now_playing().filter(|now| {
+            now.playing && order.songs.contains(&now.uri) && !order.suggested.contains(&now.uri)
+        }) else {
             return false;
         };
         self.shuffle_wanted = false;
