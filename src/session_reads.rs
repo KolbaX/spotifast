@@ -128,6 +128,115 @@ pub async fn artist_top_tracks(session: &Session, id: &str) -> Result<Vec<Track>
     resolved_artist_top_tracks(&uris, &found)
 }
 
+/// How many of an artist's albums, and of their singles, are looked at for
+/// the songs that follow the popular ones.
+const FOLLOWING_RELEASES: usize = 40;
+
+/// How many of those songs there may be: with the popular ones before them
+/// the list stays within what each player takes.
+const FOLLOWING_SONGS: usize = 300;
+
+/// The songs an artist plays: the popular ones, and those of the artist's
+/// releases to follow them, without the ones that would play twice. Songs
+/// the account cannot play are left out. Three reads: the artist, the
+/// releases, and the songs.
+pub async fn artist_songs(
+    session: &Session,
+    id: &str,
+) -> Result<(Vec<String>, Vec<String>), Failure> {
+    use librespot_metadata::Metadata as _;
+    let uri = SpotifyUri::Artist {
+        id: SpotifyId::from_base62(id)?,
+    };
+    let artist = SessionArtist::get(session, &uri).await?;
+    let popular =
+        artist_top_track_uris(&artist.top_tracks, &session.country()).unwrap_or_default();
+    // Spotify lists each kind newest first. A group holds one release's
+    // variants, the current first.
+    let releases: Vec<String> = [&artist.albums, &artist.singles]
+        .into_iter()
+        .flat_map(|groups| groups.iter().take(FOLLOWING_RELEASES))
+        .filter_map(|group| group.first())
+        .map(SpotifyUri::to_uri)
+        .collect();
+    let following = if releases.is_empty() {
+        Vec::new()
+    } else {
+        let request = album_request(releases.iter().map(String::as_str));
+        following_songs(&session.spclient().get_extended_metadata(request).await?)?
+    };
+    // A song Spotify gives no details for costs only itself.
+    let tolerated: BTreeSet<String> = popular
+        .iter()
+        .chain(&following)
+        .map(SpotifyUri::to_uri)
+        .collect();
+    let found = metadata_tolerating(
+        session,
+        Market::of(session).as_ref(),
+        popular.iter().chain(&following),
+        &tolerated,
+    )
+    .await?;
+    let playable = |uris: &[SpotifyUri]| -> Vec<Track> {
+        uris.iter()
+            .filter_map(|uri| match found.get(&uri.to_uri()) {
+                Some(PlayableItem::Track(track)) if track.is_playable != Some(false) => {
+                    Some(track.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let popular = playable(&popular);
+    let following = without_repeats(&popular, playable(&following));
+    let uris = |tracks: Vec<Track>| tracks.into_iter().map(|track| track.uri).collect();
+    Ok((uris(popular), uris(following)))
+}
+
+/// The songs of the releases in an `ALBUM_V4` metadata answer, in the order
+/// they play after the popular ones: albums and EPs from the newest to the
+/// oldest, then singles the same way, each in its own order.
+fn following_songs(response: &BatchedExtensionResponse) -> Result<Vec<SpotifyUri>, Failure> {
+    use librespot_protocol::metadata::album::Type;
+    let mut releases: Vec<_> = answered_albums(response)?
+        .into_iter()
+        .filter_map(|(_, album)| album.ok())
+        .collect();
+    releases.sort_by_key(|album| {
+        let date = album.date.get_or_default();
+        (
+            album.type_() == Type::SINGLE,
+            std::cmp::Reverse((date.year(), date.month(), date.day())),
+        )
+    });
+    Ok(releases
+        .iter()
+        .flat_map(album_songs)
+        .take(FOLLOWING_SONGS)
+        .collect())
+}
+
+/// `songs` without those `popular` or an earlier one of them already plays.
+/// A single is often on an album too, as another track of the same title
+/// and length; songs that only share a title, like two intros, both stay.
+fn without_repeats(popular: &[Track], songs: Vec<Track>) -> Vec<Track> {
+    const SAME_LENGTH_MS: u32 = 2_000;
+    let mut kept = popular.to_vec();
+    for song in songs {
+        let title = song.name.to_lowercase();
+        let repeats = kept.iter().any(|known| {
+            known.uri == song.uri
+                || (known.duration_ms.abs_diff(song.duration_ms) <= SAME_LENGTH_MS
+                    && known.name.to_lowercase() == title)
+        });
+        if !repeats {
+            kept.push(song);
+        }
+    }
+    kept.split_off(popular.len())
+}
+
 /// Keep a genuinely empty ranking, but retry another source if no ranked song resolved.
 fn resolved_artist_top_tracks(
     uris: &[SpotifyUri],
@@ -2310,16 +2419,21 @@ fn album_track_lists(
         .into_iter()
         .map(|(uri, album)| {
             let album = album.map_err(|reason| Failure::Retry(anyhow::anyhow!(reason)))?;
-            let songs = album
-                .disc
-                .iter()
-                .flat_map(|disc| &disc.track)
-                .filter_map(|track| SpotifyId::from_raw(track.gid()).ok())
-                .map(|id| SpotifyUri::Track { id })
-                .collect();
-            Ok((uri, songs))
+            Ok((uri, album_songs(&album).collect()))
         })
         .collect()
+}
+
+/// An album's songs, in its own order.
+fn album_songs(
+    album: &librespot_protocol::metadata::Album,
+) -> impl Iterator<Item = SpotifyUri> + '_ {
+    album
+        .disc
+        .iter()
+        .flat_map(|disc| &disc.track)
+        .filter_map(|track| SpotifyId::from_raw(track.gid()).ok())
+        .map(|id| SpotifyUri::Track { id })
 }
 
 /// Whether each of `uris` is an EP, as Spotify's own metadata types it,
@@ -4103,6 +4217,72 @@ mod tests {
             None,
         ));
         assert!(album_track_lists(&response).is_err());
+    }
+
+    /// After the popular songs come the albums and EPs, the newest first,
+    /// and then the singles. A release Spotify refuses costs only itself.
+    #[test]
+    fn an_artists_releases_follow_newest_first_with_singles_last() {
+        use librespot_protocol::metadata::album::Type;
+        use librespot_protocol::metadata::{Date, Disc};
+        let release = |uri: &str, kind: Type, year: i32, songs: &[u8]| {
+            let mut disc = Disc::new();
+            for song in songs {
+                let mut track = librespot_protocol::metadata::Track::new();
+                track.set_gid(vec![*song; 16]);
+                disc.track.push(track);
+            }
+            let mut date = Date::new();
+            date.set_year(year);
+            let mut album = librespot_protocol::metadata::Album::new();
+            album.set_type(kind);
+            album.date = protobuf::MessageField::some(date);
+            album.disc.push(disc);
+            let bytes = album.write_to_bytes().unwrap();
+            answer(ExtensionKind::ALBUM_V4, uri, 200, Some(bytes))
+        };
+        let mut response = BatchedExtensionResponse::new();
+        response.extended_metadata = vec![
+            release("spotify:album:old", Type::ALBUM, 2020, &[1, 2]),
+            release("spotify:album:single", Type::SINGLE, 2026, &[3]),
+            answer(ExtensionKind::ALBUM_V4, "spotify:album:busy", 503, None),
+            release("spotify:album:ep", Type::EP, 2024, &[4]),
+            release("spotify:album:new", Type::ALBUM, 2025, &[6, 5]),
+        ];
+        let songs: Vec<String> = following_songs(&response)
+            .unwrap()
+            .iter()
+            .map(SpotifyUri::to_uri)
+            .collect();
+        let expected = [6, 5, 4, 1, 2, 3].map(|byte: u8| {
+            let id = SpotifyId::from_raw(&[byte; 16]).unwrap();
+            SpotifyUri::Track { id }.to_uri()
+        });
+        assert_eq!(songs, expected);
+    }
+
+    /// The album version of a popular song or of a single does not play
+    /// again; two songs that only share their title both do.
+    #[test]
+    fn songs_that_already_play_do_not_follow_again() {
+        let song = |uri: &str, name: &str, duration_ms: u32| Track {
+            uri: uri.into(),
+            name: name.into(),
+            duration_ms,
+            ..Default::default()
+        };
+        let popular = [song("hit", "Hit", 180_000)];
+        let songs = vec![
+            song("intro-new", "Intro", 60_000),
+            song("hit-on-album", "HIT", 181_000),
+            song("intro-old", "Intro", 95_000),
+            song("intro-new", "Intro", 60_000),
+        ];
+        let kept: Vec<String> = without_repeats(&popular, songs)
+            .into_iter()
+            .map(|track| track.uri)
+            .collect();
+        assert_eq!(kept, ["intro-new", "intro-old"]);
     }
 
     /// The batch asks for each album as metadata, in the order given.

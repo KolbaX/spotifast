@@ -1,4 +1,4 @@
-//! Plays this app puts together as a plain list of songs, for two things
+//! Plays this app puts together as a plain list of songs, for three things
 //! Spotify does not offer other apps:
 //!
 //! - **Smart shuffle.** The playlist's songs in a random order, with a song
@@ -7,10 +7,13 @@
 //! - **A playlist that ends at its end.** Soloist has no Autoplay switch: a
 //!   playlist played as one runs on into recommended songs. A plain list has
 //!   nothing to run on from, so with Autoplay off that is what Soloist gets.
+//! - **An artist that goes on.** The popular songs are followed by those of
+//!   the artist's releases, from the newest album on. Shuffle mixes only the
+//!   popular ones.
 //!
-//! Both need every song of the playlist. A page that has not loaded them all
-//! has them read over the playback session first, so the play waits a moment
-//! for the answer (`Command::OwnList`, `Event::OwnList`).
+//! All need every song of the playlist or artist. What no page has loaded is
+//! read over the playback session first, so the play waits a moment for the
+//! answer (`Command::OwnList`, `Event::OwnList`).
 
 use super::*;
 
@@ -47,7 +50,7 @@ impl OwnList {
         self.smart = false;
     }
 
-    /// A smart shuffle order is playing. Spotify reports it as a list with
+    /// An order shuffled here is playing. Spotify reports it as a list with
     /// shuffle off, which is not the listener having turned shuffle off.
     pub(super) fn woven(&self) -> bool {
         self.order.is_some()
@@ -68,7 +71,7 @@ struct Waiting {
     around_playing: bool,
 }
 
-/// The smart shuffle order being played.
+/// The shuffled order being played.
 struct Order {
     songs: Vec<String>,
     suggested: HashSet<String>,
@@ -109,13 +112,19 @@ impl OwnPlay {
 impl App {
     /// The shuffle button is on smart shuffle, and it applies here.
     pub fn smart_shuffle_on(&self) -> bool {
-        self.shuffle_wanted && self.own_list.smart && self.smart_shuffle_offered()
+        self.shuffle_wanted && self.own_list.smart && self.own_list_offered()
     }
 
     /// Another device plays only what the Web API can name, which an order
     /// of this app's own is not worth the risk of: it stays on this computer.
-    fn smart_shuffle_offered(&self) -> bool {
+    fn own_list_offered(&self) -> bool {
         matches!(self.target(), Target::Local) || self.targets_own_soloist()
+    }
+
+    /// Whether playing `context` lists an artist's songs, which a chosen
+    /// popular one starts too. Another device gets the popular ones alone.
+    pub(super) fn lists_artist(&self, context: &str) -> bool {
+        is_artist(context) && self.own_list_offered()
     }
 
     /// Whether smart shuffle added this song to the order playing now.
@@ -143,7 +152,7 @@ impl App {
 
     /// With shuffle on, the shuffle button goes to smart shuffle next.
     pub fn smart_shuffle_next(&self) -> bool {
-        self.smart_shuffle_offered() && !self.own_list.smart && !self.soloist_waiting()
+        self.own_list_offered() && !self.own_list.smart && !self.soloist_waiting()
     }
 
     pub(super) fn start_smart_shuffle(&mut self) {
@@ -165,7 +174,11 @@ impl App {
         };
         let Some(now) = self
             .now_playing()
-            .filter(|now| now.playing && !order.suggested.contains(&now.uri))
+            .filter(|now| {
+                now.playing
+                    && order.songs.contains(&now.uri)
+                    && !order.suggested.contains(&now.uri)
+            })
         else {
             return false;
         };
@@ -219,12 +232,15 @@ impl App {
             return Some(OwnPlay::plain(request));
         }
         let smart = shuffle && self.own_list.smart && can_weave(&request);
-        let ends = self.ends_with_its_songs(&request);
-        if !smart && !ends {
+        let artist = plays_artist(&request);
+        if !smart && !artist && !self.ends_with_its_songs(&request) {
             return Some(OwnPlay::plain(request));
         }
         let songs = self.whole_list(&request);
-        if !smart && let Some(songs) = &songs {
+        if !smart
+            && !artist
+            && let Some(songs) = &songs
+        {
             return Some(ending_list(request, songs, shuffle));
         }
         let mut keys: Vec<String> = request.context_uri.iter().cloned().collect();
@@ -256,7 +272,7 @@ impl App {
         self.backend.send(Command::OwnList {
             serial: self.own_list.serial,
             context_uri: request.context_uri.clone(),
-            read_songs: songs.is_none(),
+            read_songs: songs.is_none() || plays_artist(&request),
             suggest: smart,
             seed,
         });
@@ -278,6 +294,7 @@ impl App {
         &mut self,
         serial: u64,
         songs: Option<Vec<String>>,
+        following: Vec<String>,
         suggestions: Result<Vec<String>, String>,
     ) {
         if self
@@ -298,6 +315,7 @@ impl App {
             return;
         }
         let ends = self.ends_with_its_songs(&request);
+        let artist = plays_artist(&request);
         let suggestions = if smart {
             let found = suggestions.unwrap_or_else(|error| {
                 log::warn!("smart shuffle suggestions unavailable: {error}");
@@ -310,18 +328,19 @@ impl App {
         } else {
             Vec::new()
         };
-        let songs = waiting.songs.or(songs).filter(|songs| !songs.is_empty());
+        let songs = waiting.songs.or(songs).unwrap_or_default();
         let smart = !suggestions.is_empty();
-        let Some(songs) = songs.filter(|_| smart || ends) else {
+        let nothing = songs.is_empty() && following.is_empty();
+        if nothing || !(smart || ends || artist) {
             if !waiting.around_playing {
                 self.start_own(Start::Plain, request);
             }
             return;
-        };
-        if !smart {
-            if waiting.around_playing {
-                return;
-            }
+        }
+        if !smart && waiting.around_playing {
+            return;
+        }
+        if !smart && !artist {
             let shuffle = waiting.shuffle && self.shuffle_wanted;
             let play = ending_list(request, &songs, shuffle);
             let start = Start::List {
@@ -356,7 +375,27 @@ impl App {
         } else {
             MAX_PLAYED_URIS
         };
-        let (order, suggested) = weave(first, &songs, suggestions, cap);
+        let shuffle = smart || self.shuffle_wanted;
+        let (mut order, suggested) = if shuffle {
+            weave(first.clone(), &songs, suggestions, cap)
+        } else {
+            let songs = songs.into_iter().filter(|uri| is_listable(uri));
+            (songs.collect(), HashSet::new())
+        };
+        // Few enough songs follow an artist's popular ones to need no cap.
+        let own = order.len();
+        for uri in following {
+            if !order.contains(&uri) {
+                order.push(uri);
+            }
+        }
+        let start = first.map_or(0, |first| {
+            let row = order.iter().position(|uri| *uri == first);
+            row.unwrap_or_else(|| {
+                order.insert(0, first);
+                0
+            })
+        });
         if order.is_empty() {
             if !waiting.around_playing {
                 self.start_own(Start::Plain, request);
@@ -364,29 +403,29 @@ impl App {
             return;
         }
         log::info!(
-            "smart shuffle: {} suggestions among {} songs",
+            "own list: {own} songs, {} of them suggested, and {} of an artist's releases",
             suggested.len(),
-            order.len() - suggested.len()
+            order.len() - own
         );
-        let mut list = PlayRequest::tracks(order.clone()).starting_at_index(0);
+        let mut list = PlayRequest::tracks(order.clone()).starting_at_index(start as u32);
         list.position_ms = request.position_ms;
         let start = Start::List {
             origin: origin.clone(),
             in_order: true,
         };
         self.start_own(start, list);
-        self.own_list.order = Some(Order {
+        self.own_list.order = shuffle.then_some(Order {
             songs: order,
             suggested,
             origin,
         });
     }
 
-    /// Goes on with the smart shuffle order from `track`, after Soloist was
+    /// Goes on with the shuffled order from `track`, after Soloist was
     /// started again in the middle of it and forgot it. `false` when no such
     /// order is playing.
     pub(super) fn resume_order(&mut self, track: &str, position_ms: u32) -> bool {
-        if self.soloist_waiting() || !self.smart_shuffle_on() {
+        if self.soloist_waiting() || !self.shuffle_wanted || !self.own_list_offered() {
             return false;
         }
         let Some(order) = self.own_list.order.take() else {
@@ -415,7 +454,8 @@ impl App {
 
     /// Every song `request` covers, by row, with an empty entry for a row
     /// that cannot play. `None` while the app does not hold them all. Liked
-    /// Songs answers with what has loaded, as every play of it does.
+    /// Songs answers with what has loaded, as every play of it does, and an
+    /// artist with the popular songs.
     fn whole_list(&self, request: &PlayRequest) -> Option<Vec<String>> {
         fn whole<T>(list: &PagedList<T>) -> bool {
             list.base_offset == 0
@@ -436,6 +476,9 @@ impl App {
         let songs: Vec<String> = if context.ends_with(":collection") {
             let liked = &self.library.liked.items;
             liked.iter().map(|row| track_uri(&row.track)).collect()
+        } else if let Some(id) = context.strip_prefix("spotify:artist:") {
+            let popular = self.artist_pages.get(id)?.top_tracks.get()?;
+            popular.iter().map(track_uri).collect()
         } else if let Some(id) = context.strip_prefix("spotify:playlist:") {
             let rows = &self.playlist_pages.get(id)?.items;
             if !whole(rows) {
@@ -466,9 +509,19 @@ fn has_songs(context: &str) -> bool {
     context.starts_with("spotify:playlist:") || context.starts_with("spotify:album:")
 }
 
+fn is_artist(context: &str) -> bool {
+    context.starts_with("spotify:artist:")
+}
+
+fn plays_artist(request: &PlayRequest) -> bool {
+    request.context_uri.as_deref().is_some_and(is_artist)
+}
+
 fn can_weave(request: &PlayRequest) -> bool {
     match request.context_uri.as_deref() {
-        Some(context) => has_songs(context) || context.ends_with(":collection"),
+        Some(context) => {
+            has_songs(context) || is_artist(context) || context.ends_with(":collection")
+        }
         None => request.uris.len() > 1 && request.uris.iter().all(|uri| is_track(uri)),
     }
 }

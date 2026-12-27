@@ -3887,8 +3887,9 @@ impl App {
                 Event::OwnList {
                     serial,
                     songs,
+                    following,
                     suggestions,
-                } => self.receive_own_list(serial, songs, suggestions),
+                } => self.receive_own_list(serial, songs, following, suggestions),
                 Event::PlaylistHeader(header) => {
                     self.learn_blend_members(&header.blend_members);
                     self.playlist_headers.insert(header.id.clone(), *header);
@@ -16053,7 +16054,13 @@ impl App {
                     if let Some(uri) = uris.get(index as usize) {
                         self.cache_track_from_context(&context_uri, uri);
                     }
-                    let request = PlayRequest::tracks(uris).starting_at_index(index);
+                    let request = match uris.get(index as usize) {
+                        // A popular song goes on into the artist's releases.
+                        Some(uri) if self.lists_artist(&context_uri) => {
+                            PlayRequest::context(context_uri.clone()).starting_at_uri(uri)
+                        }
+                        _ => PlayRequest::tracks(uris).starting_at_index(index),
+                    };
                     self.play_request(request, false);
                     self.played_row = played;
                     self.note_recent_context(&context_uri);
@@ -32231,12 +32238,12 @@ mod tests {
         let play = PlayRequest::context("spotify:playlist:pl").starting_at_uri("spotify:track:b");
         app.play_request(play, false);
         assert!(app.backend.take_remote_play_requests().is_empty());
-        app.receive_own_list(99, None, Ok(vec!["spotify:track:late".into()]));
+        app.receive_own_list(99, None, Vec::new(), Ok(vec!["spotify:track:late".into()]));
         assert!(
             app.backend.take_remote_play_requests().is_empty(),
             "an answer to another play starts nothing"
         );
-        app.receive_own_list(1, None, Ok(vec!["spotify:track:new".into()]));
+        app.receive_own_list(1, None, Vec::new(), Ok(vec!["spotify:track:new".into()]));
         let sent = app.backend.take_remote_play_requests();
         assert!(
             matches!(sent[..], [ApiRequest::Remote { .. }]),
@@ -32343,7 +32350,7 @@ mod tests {
         app.apply(Action::ToggleShuffle, &ctx);
         app.apply(Action::ToggleShuffle, &ctx);
         app.play_request(PlayRequest::context("spotify:playlist:pl"), false);
-        app.receive_own_list(1, None, Ok(vec!["spotify:track:new".into()]));
+        app.receive_own_list(1, None, Vec::new(), Ok(vec!["spotify:track:new".into()]));
         let first = app.backend.take_remote_play_requests();
         let order = sent_play(&first[0]).uris.clone();
         assert_eq!(order[3], "spotify:track:new");
@@ -32371,6 +32378,141 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// An artist page with three popular songs, and a click on the second.
+    fn opened_artist(app: &mut App) -> Action {
+        let popular = ["spotify:track:a", "spotify:track:b", "spotify:track:c"];
+        let tracks = popular.map(|uri| Track {
+            uri: uri.into(),
+            ..Default::default()
+        });
+        app.artist_pages.insert(
+            "art".into(),
+            ArtistPage {
+                top_tracks: Loadable::Loaded(tracks.into()),
+                ..Default::default()
+            },
+        );
+        Action::PlayFromRow {
+            context: RowContext::View {
+                uris: popular.map(String::from).to_vec().into(),
+                context_uri: "spotify:artist:art".into(),
+                editable_playlist: None,
+            },
+            uri: popular[1].into(),
+            index: 1,
+        }
+    }
+
+    fn songs_named(names: &[&str]) -> Vec<String> {
+        names
+            .iter()
+            .map(|name| format!("spotify:track:{name}"))
+            .collect()
+    }
+
+    /// The popular songs from the chosen one on, then the releases' in the
+    /// order they were read. Another device gets the popular ones alone, and
+    /// so does this computer when the releases cannot be read.
+    #[test]
+    fn an_artists_popular_songs_go_on_into_the_releases() {
+        let (ctx, mut app) = listening_on_soloist("soloist-artist");
+        let click = opened_artist(&mut app);
+        app.apply(click.clone(), &ctx);
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        assert!(app.play_pending("spotify:track:b"));
+        app.receive_own_list(
+            1,
+            Some(songs_named(&["other"])),
+            songs_named(&["new", "c", "old"]),
+            Err("not asked for".into()),
+        );
+        let sent = app.backend.take_remote_play_requests();
+        assert!(matches!(sent[..], [ApiRequest::Remote { .. }]), "{sent:?}");
+        let list = sent_play(&sent[0]);
+        assert_eq!(list.context_uri, None);
+        assert_eq!(list.uris, songs_named(&["a", "b", "c", "new", "old"]));
+        assert_eq!(list.offset_position, Some(1));
+        assert_eq!(
+            app.playing_context_uri().as_deref(),
+            Some("spotify:artist:art")
+        );
+
+        app.apply(click.clone(), &ctx);
+        app.receive_own_list(2, None, Vec::new(), Err("signed out".into()));
+        let sent = app.backend.take_remote_play_requests();
+        let list = sent_play(&sent[0]);
+        assert_eq!(list.uris, songs_named(&["a", "b", "c"]));
+        assert_eq!(list.offset_position, Some(1));
+
+        app.selected_device = Some("phone".into());
+        app.apply(click, &ctx);
+        let sent = app.backend.take_remote_play_requests();
+        let list = sent_play(&sent[0]);
+        assert_eq!(list.uris, songs_named(&["a", "b", "c"]));
+        assert_eq!(list.offset_position, Some(1));
+        app.backend.shutdown();
+    }
+
+    /// Shuffle mixes the popular songs and leaves the releases after them in
+    /// order. Turning it off goes back to the list from the song playing.
+    #[test]
+    fn a_shuffled_artist_keeps_the_releases_last() {
+        let (ctx, mut app) = listening_on_soloist("soloist-artist-shuffled");
+        opened_artist(&mut app);
+        app.shuffle_wanted = true;
+        let play = || Action::PlayContext {
+            uri: "spotify:artist:art".into(),
+            offset_uri: None,
+            offset_index: None,
+        };
+        app.apply(play(), &ctx);
+        app.receive_own_list(
+            1,
+            None,
+            songs_named(&["new", "old"]),
+            Err("not asked for".into()),
+        );
+        let sent = app.backend.take_remote_play_requests();
+        assert!(
+            matches!(sent[..], [ApiRequest::Remote { .. }]),
+            "not a Shuffle Play: {sent:?}"
+        );
+        let order = sent_play(&sent[0]).uris.clone();
+        let mut popular = order[..3].to_vec();
+        popular.sort();
+        assert_eq!(popular, songs_named(&["a", "b", "c"]));
+        assert_eq!(order[3..], songs_named(&["new", "old"]));
+        assert!(app.shuffle_wanted && !app.smart_shuffle_on());
+
+        assert!(app.resume_order("spotify:track:new", 42_000));
+        let sent = app.backend.take_remote_play_requests();
+        let again = sent_play(&sent[0]);
+        assert_eq!(again.uris, order, "a restarted Soloist gets the same order");
+        assert_eq!(again.offset_position, Some(3));
+
+        // An artist no page holds plays what the session read.
+        app.artist_pages.clear();
+        app.shuffle_wanted = false;
+        app.apply(play(), &ctx);
+        app.receive_own_list(
+            2,
+            Some(songs_named(&["b"])),
+            songs_named(&["new"]),
+            Err("not asked for".into()),
+        );
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent_play(&sent[0]).uris, songs_named(&["b", "new"]));
+        app.apply(play(), &ctx);
+        app.receive_own_list(3, None, Vec::new(), Err("signed out".into()));
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(
+            sent_play(&sent[0]).context_uri.as_deref(),
+            Some("spotify:artist:art"),
+            "with nothing read Spotify plays the artist its own way"
+        );
+        app.backend.shutdown();
+    }
+
     /// Without suggestions the play still starts, as plain shuffle.
     #[test]
     fn smart_shuffle_without_suggestions_plays_plain_shuffle() {
@@ -32379,7 +32521,7 @@ mod tests {
         app.shuffle_wanted = true;
         app.own_list.smart = true;
         app.play_request(PlayRequest::context("spotify:playlist:pl"), false);
-        app.receive_own_list(1, None, Err("signed out".into()));
+        app.receive_own_list(1, None, Vec::new(), Err("signed out".into()));
         let sent = app.backend.take_remote_play_requests();
         assert!(matches!(sent[..], [ApiRequest::ShufflePlay { .. }]));
         assert_eq!(

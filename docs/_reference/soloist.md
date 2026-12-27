@@ -242,6 +242,13 @@ started. When another one takes over, such as Bluetooth headphones that
 connect, Spotifast starts Soloist again on it and carries the song on from its
 place. That takes a few seconds.
 
+An artist plays the popular songs and then goes on into the releases: albums
+and EPs from the newest to the oldest, each in its own order, then singles. A
+song already in the list is not played again as an album version. At most 300
+songs follow, and shuffle mixes only the popular ones. The releases are read
+through **Spotify access**; without it, and on other devices, the popular songs
+play alone.
+
 **Smart shuffle**, the third setting of the shuffle button, plays the songs in
 a random order this app makes, with a song Spotify suggests after every three.
 It goes to Soloist as a list too, and needs **Spotify access** for the

@@ -813,8 +813,9 @@ pub fn autostart() -> fastframe_autostart::Autostart {
 
 pub enum Command {
     /// What a play this app lists itself still needs: the songs of
-    /// `context_uri`, and for smart shuffle the songs Spotify suggests for
-    /// it, or for `seed`, one of its songs, where it has none.
+    /// `context_uri`, with those of an artist's releases, and for smart
+    /// shuffle the songs Spotify suggests for it, or for `seed`, one of its
+    /// songs, where it has none.
     OwnList {
         serial: u64,
         context_uri: Option<String>,
@@ -1282,6 +1283,8 @@ pub enum Event {
     OwnList {
         serial: u64,
         songs: Option<Vec<String>>,
+        /// The songs of an artist's releases, to play after the popular ones.
+        following: Vec<String>,
         suggestions: Result<Vec<String>, String>,
     },
     /// The songs of the radio seeded by `seed`, for the request `generation`.
@@ -5374,11 +5377,11 @@ impl Worker {
         let waker = self.waker.clone();
         let engine = self.engine.clone();
         tokio::spawn(async move {
-            let (songs, suggestions) = match engine {
+            let ((songs, following), suggestions) = match engine {
                 Some(engine) => {
                     let session = engine.session();
                     let context = context_uri.as_deref();
-                    let (songs, mut suggestions) = tokio::join!(
+                    let ((songs, following), mut suggestions) = tokio::join!(
                         own_list_songs(session, context.filter(|_| read_songs)),
                         own_list_suggestions(session, suggest, context, seed.as_deref()),
                     );
@@ -5390,16 +5393,17 @@ impl Worker {
                     {
                         suggestions = own_list_suggestions(session, true, None, Some(song)).await;
                     }
-                    (songs, suggestions)
+                    ((songs, following), suggestions)
                 }
                 None => (
-                    None,
+                    (None, Vec::new()),
                     Err("the playback session is not signed in".to_string()),
                 ),
             };
             let _ = events.send(Event::OwnList {
                 serial,
                 songs,
+                following,
                 suggestions,
             });
             waker.wake();
@@ -7097,26 +7101,35 @@ const SESSION_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a play waits for each thing its own list needs.
 const OWN_LIST_TIMEOUT: Duration = Duration::from_secs(6);
 
-/// Every song of `context`, or `None` when it cannot be read in time.
+/// Every song of `context`, or `None` when it cannot be read in time. For
+/// an artist those are the popular ones, and the songs of the artist's
+/// releases come second.
 async fn own_list_songs(
     session: &librespot_core::Session,
     context: Option<&str>,
-) -> Option<Vec<String>> {
-    let context = context?;
-    match tokio::time::timeout(
-        OWN_LIST_TIMEOUT,
-        session_reads::list_songs(session, context),
-    )
-    .await
-    {
-        Ok(Ok(songs)) => Some(songs),
+) -> (Option<Vec<String>>, Vec<String>) {
+    let Some(context) = context else {
+        return (None, Vec::new());
+    };
+    let read = async {
+        match context.strip_prefix("spotify:artist:") {
+            Some(id) => session_reads::artist_songs(session, id)
+                .await
+                .map_err(|failure| anyhow::anyhow!("{failure:?}")),
+            None => session_reads::list_songs(session, context)
+                .await
+                .map(|songs| (songs, Vec::new())),
+        }
+    };
+    match tokio::time::timeout(OWN_LIST_TIMEOUT, read).await {
+        Ok(Ok((songs, following))) => (Some(songs), following),
         Ok(Err(error)) => {
             log::warn!("songs of {context} unavailable: {error:#}");
-            None
+            (None, Vec::new())
         }
         Err(_) => {
             log::warn!("songs of {context} took too long to read");
-            None
+            (None, Vec::new())
         }
     }
 }
