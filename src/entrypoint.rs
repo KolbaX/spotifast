@@ -1612,9 +1612,10 @@ impl Drop for Shell {
     }
 }
 
-/// The window icon, from the shared runtime drawing.
+/// The window icon, from the shared runtime drawing. Windows shows it at 32 and
+/// at 16 pixels: 32 fits the first as it is and halves cleanly into the other.
 fn app_icon() -> egui::IconData {
-    const SIZE: usize = 128;
+    const SIZE: usize = 32;
     egui::IconData {
         rgba: util::app_icon_rgba(SIZE),
         width: SIZE as u32,
